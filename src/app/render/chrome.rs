@@ -39,7 +39,7 @@ impl NotekiApp {
                             icon_button(
                                 "toggle-left",
                                 AssetIcon::PanelLeft,
-                                "Toggle sidebar (⌃⌘S)",
+                                "Toggle sidebar (⌘\\)",
                             )
                             .on_click(
                                 cx.listener(|this, _, w, cx| this.toggle_left_sidebar(w, cx)),
@@ -110,9 +110,11 @@ impl NotekiApp {
                             icon_button(
                                 "toggle-right",
                                 AssetIcon::PanelRight,
-                                "Toggle inspector (⌥⌘0)",
+                                "Toggle inspector (⇧⌘\\)",
                             )
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_right_sidebar(cx))),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_right_sidebar(window, cx)
+                            })),
                         ),
                 ),
         )

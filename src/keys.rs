@@ -85,6 +85,7 @@ pub fn linux(mac: &str) -> Option<String> {
         "alt-cmd-0" => "alt-0",
         "alt-cmd-1" => "alt-1",
         "alt-cmd-2" => "alt-2",
+        "alt-cmd-3" => "alt-3",
         _ => {
             return Some(if let Some(rest) = mac.strip_prefix("ctrl-cmd-") {
                 format!("ctrl-alt-{rest}")

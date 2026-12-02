@@ -1,4 +1,4 @@
-//! The right sidebar: Outline and Backlinks.
+//! The right sidebar: Outline, Backlinks and Terminal.
 
 use super::*;
 
@@ -27,7 +27,7 @@ impl NotekiApp {
                 .xsmall()
                 .tooltip(crate::keys::tooltip(tip));
             let b = if pane == p { b.primary() } else { b.ghost() };
-            b.on_click(cx.listener(move |this, _, _, cx| this.show_right_pane(p, cx)))
+            b.on_click(cx.listener(move |this, _, window, cx| this.show_right_pane(p, window, cx)))
         };
         let header = h_flex()
             .px_2()
@@ -50,7 +50,124 @@ impl NotekiApp {
                 AssetIcon::Link,
                 RightPane::Backlinks,
                 cx,
+            ))
+            .child(tab(
+                "pane-terminal",
+                "Terminal".into(),
+                "Terminal (⌘J)",
+                AssetIcon::SquareTerminal,
+                RightPane::Terminal,
+                cx,
             ));
+
+        if pane == RightPane::Terminal {
+            let cwd_label = self
+                .terminal
+                .as_ref()
+                .and_then(|t| {
+                    t.read(cx)
+                        .cwd()
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                })
+                .unwrap_or_else(|| "Shell".to_string());
+            let mut term_bar = h_flex()
+                .px_2()
+                .py_1()
+                .gap_1()
+                .border_b_1()
+                .border_color(border)
+                .items_center()
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(muted)
+                        .truncate()
+                        .flex_1()
+                        .min_w_0()
+                        .child(cwd_label),
+                );
+            if self.tabs.active().is_some() {
+                term_bar = term_bar.child(
+                    Button::new("terminal-insert-path")
+                        .label("Note path")
+                        .xsmall()
+                        .ghost()
+                        .tooltip("Insert active note path into terminal")
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.insert_active_note_path_in_terminal(window, cx)
+                        })),
+                );
+            }
+            term_bar = term_bar.child(
+                Button::new("terminal-restart")
+                    .icon(Icon::new(AssetIcon::RotateCcw))
+                    .xsmall()
+                    .ghost()
+                    .tooltip("Restart terminal")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.restart_terminal(window, cx)
+                    })),
+            );
+
+            let term_body: AnyElement = if let Some(term) = &self.terminal {
+                let exited = term.read(cx).is_exited();
+                let mut col = v_flex()
+                    .size_full()
+                    .min_h_0()
+                    .flex_1()
+                    .child(div().flex_1().min_h_0().size_full().child(term.clone()));
+                if exited {
+                    col = col.child(
+                        h_flex()
+                            .px_2()
+                            .py_1()
+                            .gap_2()
+                            .border_t_1()
+                            .border_color(border)
+                            .items_center()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(muted)
+                                    .child("Shell session ended."),
+                            )
+                            .child(
+                                Button::new("terminal-restart-ended")
+                                    .label("Restart")
+                                    .xsmall()
+                                    .primary()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.restart_terminal(window, cx)
+                                    })),
+                            ),
+                    );
+                }
+                col.into_any_element()
+            } else {
+                div()
+                    .p_2()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("Starting terminal…")
+                    .into_any_element()
+            };
+
+            return v_flex()
+                .size_full()
+                .bg(bg)
+                .text_color(fg)
+                .child(header)
+                .child(term_bar)
+                .child(
+                    div()
+                        .id("inspector")
+                        .flex_1()
+                        .min_h_0()
+                        .size_full()
+                        .child(term_body),
+                );
+        }
 
         let empty = |text: &'static str| {
             div()
@@ -133,6 +250,7 @@ impl NotekiApp {
                 .size_full()
                 .into_any_element()
             }
+            RightPane::Terminal => div().into_any_element(),
         };
         v_flex()
             .size_full()

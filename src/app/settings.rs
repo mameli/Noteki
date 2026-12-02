@@ -22,6 +22,7 @@ pub enum RightPane {
     #[default]
     Outline,
     Backlinks,
+    Terminal,
 }
 
 /// How large the sidebars, the Tabs, the panes and Settings are drawn; the

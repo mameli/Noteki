@@ -2925,7 +2925,7 @@ fn the_sidebar_shortcuts_are_the_swift_apps(cx: &mut TestAppContext) {
         })
     };
     let before = layout(cx);
-    press(cx, &f, "ctrl-cmd-s");
+    press(cx, &f, "cmd-\\");
     assert_eq!(layout(cx).0, !before.0);
     press(cx, &f, "ctrl-cmd-2");
     assert_eq!((layout(cx).0, layout(cx).1), (true, LeftPane::Tags));
@@ -2938,7 +2938,11 @@ fn the_sidebar_shortcuts_are_the_swift_apps(cx: &mut TestAppContext) {
     assert_eq!((layout(cx).2, layout(cx).3), (true, RightPane::Backlinks));
     press(cx, &f, "alt-cmd-1");
     assert_eq!(layout(cx).3, RightPane::Outline);
-    press(cx, &f, "alt-cmd-0");
+    press(cx, &f, "cmd-|");
+    assert!(!layout(cx).2);
+    press(cx, &f, "cmd-j");
+    assert_eq!((layout(cx).2, layout(cx).3), (true, RightPane::Terminal));
+    press(cx, &f, "cmd-j");
     assert!(!layout(cx).2);
 }
 
@@ -3774,4 +3778,26 @@ fn the_dock_icon_opens_a_window_when_none_is_left(cx: &mut TestAppContext) {
         Some("Ideas.md"),
         "the Vault as it was left"
     );
+}
+
+#[gpui_kit::test]
+fn right_sidebar_terminal_opens_lazily_and_switches_back(cx: &mut TestAppContext) {
+    let f = fixture(cx);
+    app(cx, &f, |a, w, cx| {
+        a.open_path("Ideas.md", OpenIn::CurrentTab, w, cx)
+    });
+    // Terminal is not rendered while on Outline.
+    assert!(ui(cx, &f, |w, _| w.try_find("terminal-view").is_none()));
+
+    // Clicking the Terminal tab spawns and shows the embedded terminal + actions.
+    ui(cx, &f, |w, cx| w.click("pane-terminal", cx));
+    frame(cx, &f);
+    assert!(ui(cx, &f, |w, _| w.find("terminal-view").visible()));
+    assert!(ui(cx, &f, |w, _| w.find("terminal-restart").visible()));
+    assert!(ui(cx, &f, |w, _| w.find("terminal-insert-path").visible()));
+
+    // Switching back to Outline hides the terminal view.
+    ui(cx, &f, |w, cx| w.click("pane-outline", cx));
+    frame(cx, &f);
+    assert!(ui(cx, &f, |w, _| w.try_find("terminal-view").is_none()));
 }

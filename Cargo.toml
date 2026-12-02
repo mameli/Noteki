@@ -1,6 +1,6 @@
 [package]
 name = "noteki"
-version = "0.4.6"
+version = "0.4.7"
 edition = "2021"
 description = "Light native editor for an Obsidian Markdown vault"
 license = "MIT"
@@ -8,7 +8,7 @@ license = "MIT"
 [package.metadata.noteki]
 # CFBundleVersion: Sparkle compares it, one more at every release (the Swift
 # app's last was 3). scripts/release.sh checks.
-build = 10
+build = 11
 
 [lib]
 name = "noteki"
@@ -51,6 +51,9 @@ ttf-parser = "0.25"
 # Mermaid diagrams as SVG, drawn by GPUI (see core::diagram).
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
 htmd = "0.6"
+# Embedded terminal in the right sidebar (see core::terminal, terminal).
+alacritty_terminal = "0.26"
+portable-pty = "0.9"
 
 # Sparkle, loaded from the bundle at launch (see app::updates; already built in by GPUI).
 [target.'cfg(target_os = "macos")'.dependencies]

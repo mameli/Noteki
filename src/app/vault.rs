@@ -226,6 +226,12 @@ impl NotekiApp {
             .truncate(settings::MAX_RECENT_VAULTS);
         let root = vault.root.clone();
         self.vault = Some(vault);
+        if switching {
+            self.terminal = None;
+        }
+        if self.settings.right_sidebar_open && self.settings.right_pane == RightPane::Terminal {
+            self.ensure_terminal(cx);
+        }
         self.start_watcher(&root);
         self.refresh_tree(cx);
         if self.config.slot == 0 {

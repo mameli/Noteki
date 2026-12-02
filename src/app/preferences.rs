@@ -57,8 +57,22 @@ impl NotekiApp {
         }
     }
 
-    pub(crate) fn toggle_right_sidebar(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_right_sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.right_sidebar_open = !self.settings.right_sidebar_open;
+        if self.settings.right_sidebar_open && self.settings.right_pane == RightPane::Terminal {
+            let term = self.ensure_terminal(cx);
+            window.focus(&term.focus_handle(cx), cx);
+        } else if !self.settings.right_sidebar_open {
+            if let Some(term) = &self.terminal {
+                if term.focus_handle(cx).contains_focused(window, cx) {
+                    window.focus(&self.focus_handle, cx);
+                }
+            }
+        }
         self.persist();
         cx.notify();
     }
@@ -82,11 +96,89 @@ impl NotekiApp {
         cx.notify();
     }
 
-    pub(crate) fn show_right_pane(&mut self, pane: RightPane, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_terminal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.right_sidebar_open && self.settings.right_pane == RightPane::Terminal {
+            self.toggle_right_sidebar(window, cx);
+        } else {
+            self.show_right_pane(RightPane::Terminal, window, cx);
+        }
+    }
+
+    pub(crate) fn show_right_pane(
+        &mut self,
+        pane: RightPane,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.settings.right_sidebar_open = true;
         self.settings.right_pane = pane;
+        if pane == RightPane::Terminal {
+            let term = self.ensure_terminal(cx);
+            window.focus(&term.focus_handle(cx), cx);
+        }
         self.persist();
         cx.notify();
+    }
+
+    pub(crate) fn terminal_cwd(&self) -> PathBuf {
+        self.vault
+            .as_ref()
+            .map(|v| v.root.clone())
+            .or_else(dirs::home_dir)
+            .unwrap_or_else(|| PathBuf::from("."))
+    }
+
+    pub(crate) fn terminal_font_size(&self) -> f32 {
+        (self.settings.font_size - 2.0).clamp(11.0, 20.0)
+    }
+
+    pub(crate) fn terminal_ansi_palette(&self) -> crate::core::terminal::AnsiPalette {
+        NotekiPalette::ansi_palette(self.settings.theme_name, self.palette.dark)
+    }
+
+    pub(crate) fn ensure_terminal(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Entity<crate::terminal::TerminalView> {
+        if let Some(term) = &self.terminal {
+            return term.clone();
+        }
+        let cwd = self.terminal_cwd();
+        let palette = self.terminal_ansi_palette();
+        let font = self.settings.code_font.clone();
+        let font_size = self.terminal_font_size();
+        let spawn_pty = self.config.watch;
+        let term = cx.new(|cx| {
+            crate::terminal::TerminalView::new(cwd, palette, font, font_size, spawn_pty, cx)
+        });
+        self.terminal = Some(term.clone());
+        term
+    }
+
+    pub(crate) fn restart_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let cwd = self.terminal_cwd();
+        let term = self.ensure_terminal(cx);
+        term.update(cx, |t, cx| t.restart(Some(cwd), cx));
+        window.focus(&term.focus_handle(cx), cx);
+        cx.notify();
+    }
+
+    pub(crate) fn insert_active_note_path_in_terminal(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(rel_path) = self.tabs.active().map(|t| t.path.clone()) else {
+            return;
+        };
+        let quoted = crate::core::terminal::shell_quote_path(&rel_path);
+        let term = self.ensure_terminal(cx);
+        term.update(cx, |t, cx| t.paste_text(&quoted, cx));
+        window.focus(&term.focus_handle(cx), cx);
     }
 
     pub(super) fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -99,6 +191,10 @@ impl NotekiApp {
         crate::theme::set_interface_size(self.settings.interface_size.rem(), cx);
         let palette = self.palette;
         self.editor.update(cx, |ed, cx| ed.set_palette(palette, cx));
+        if let Some(term) = &self.terminal {
+            let ansi = self.terminal_ansi_palette();
+            term.update(cx, |t, cx| t.set_palette(ansi, cx));
+        }
         cx.notify();
     }
 
@@ -173,6 +269,11 @@ impl NotekiApp {
             ed.set_modes(modes.0, modes.1, cx);
             ed.set_spelling(spelling.0, spelling.1, cx);
         });
+        if let Some(term) = &self.terminal {
+            let term_size = self.terminal_font_size();
+            let term_font = code.clone();
+            term.update(cx, |t, cx| t.set_font(term_font, term_size, cx));
+        }
         if modes != (before.focus_mode, before.typewriter_mode)
             || spelling != (before.check_spelling, before.correct_spelling)
             || s.show_format_bar != before.show_format_bar

@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.7 — 2 December 2026
+
+An embedded terminal in the right sidebar, and faster sidebar shortcuts.
+
+- A native terminal pane (`alacritty_terminal` + `portable-pty`) in the right sidebar opens your login shell in the Vault root on demand, matches Noteki's theme and monospace font, supports mouse selection, scrollback, bracketed paste, `Shift+Enter` for CLI agents, and a *Note path* button to paste the active Note's path into the prompt.
+- New sidebar shortcuts: `⌘\` toggles the left sidebar, `⇧⌘\` toggles the right sidebar, and `⌘J` toggles the terminal (while `⌘B` stays Bold).
+
 ## 0.4.6 — 24 November 2026
 
 Noteki from the terminal.

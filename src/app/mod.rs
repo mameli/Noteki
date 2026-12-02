@@ -102,6 +102,8 @@ actions!(
         NewWindowAction,
         ShowOutlineAction,
         ShowBacklinksAction,
+        ShowTerminalAction,
+        ToggleTerminalAction,
         SearchInVaultAction,
         TrashSelectedAction,
         KeyboardShortcutsAction,
@@ -131,13 +133,16 @@ pub const SUPPORT_URL: &str = "https://buy.stripe.com/6oU5kCeuudcFeoIeac6wE05";
 pub fn register_keybindings(cx: &mut App) {
     cx.bind_keys(
         [
-            crate::keys::binding("ctrl-cmd-s", ToggleLeftSidebar, None),
-            crate::keys::binding("alt-cmd-0", ToggleRightSidebar, None),
+            crate::keys::binding("cmd-\\", ToggleLeftSidebar, None),
+            // macOS sends ⇧⌘\ as ⌘| (same as ⇧⌘] → ⌘}).
+            crate::keys::binding("cmd-|", ToggleRightSidebar, None),
+            crate::keys::binding("cmd-j", ToggleTerminalAction, None),
             crate::keys::binding("ctrl-cmd-1", SwitchFilesPane, None),
             crate::keys::binding("ctrl-cmd-2", SwitchTagsPane, None),
             crate::keys::binding("ctrl-cmd-3", SwitchSearchPane, None),
             crate::keys::binding("alt-cmd-1", ShowOutlineAction, None),
             crate::keys::binding("alt-cmd-2", ShowBacklinksAction, None),
+            crate::keys::binding("alt-cmd-3", ShowTerminalAction, None),
             // Its own action: the menu shows ⇧⌘F for it, ⌃⌘3 for View › Search.
             crate::keys::binding("cmd-shift-f", SearchInVaultAction, None),
             crate::keys::binding("cmd-o", OpenQuickSwitcher, None),
@@ -184,6 +189,7 @@ pub fn register_keybindings(cx: &mut App) {
         .flatten(),
     );
     crate::editor::register_keybindings(cx);
+    crate::terminal::bind_keys(cx);
 }
 
 /// Every Noteki window open, so a setting changed in one reaches the others.
@@ -421,6 +427,8 @@ pub struct NotekiApp {
     inspector_scroll: UniformListScrollHandle,
 
     editor: Entity<NoteEditor>,
+    /// Embedded right-sidebar terminal, spawned lazily when first opened.
+    terminal: Option<Entity<crate::terminal::TerminalView>>,
 
     outline: Vec<HeadingItem>,
     backlinks: Vec<BacklinkMatch>,
@@ -538,6 +546,7 @@ impl NotekiApp {
             search_scroll: UniformListScrollHandle::new(),
             inspector_scroll: UniformListScrollHandle::new(),
             editor,
+            terminal: None,
             outline: Vec::new(),
             backlinks: Vec::new(),
             watcher: None,

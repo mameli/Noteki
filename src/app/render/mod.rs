@@ -61,11 +61,17 @@ impl Render for NotekiApp {
                 .child(self.render_center(cx)),
         );
         if s.right_sidebar_open {
+            let is_terminal = s.right_pane == RightPane::Terminal;
+            let right_child: AnyElement = if is_terminal {
+                self.render_right_sidebar(cx).into_any_element()
+            } else {
+                Part::cached(&self.parts.right, cx).into_any_element()
+            };
             split = split.child(
                 resizable_panel()
-                    .size(px(250.))
-                    .size_range(px(180.)..px(480.))
-                    .child(Part::cached(&self.parts.right, cx)),
+                    .size(if is_terminal { px(420.) } else { px(250.) })
+                    .size_range(px(180.)..px(960.))
+                    .child(right_child),
             );
         }
 
@@ -81,7 +87,9 @@ impl Render for NotekiApp {
                 cx.listener(|this, _: &ToggleLeftSidebar, w, cx| this.toggle_left_sidebar(w, cx)),
             )
             .on_action(
-                cx.listener(|this, _: &ToggleRightSidebar, _, cx| this.toggle_right_sidebar(cx)),
+                cx.listener(|this, _: &ToggleRightSidebar, window, cx| {
+                    this.toggle_right_sidebar(window, cx)
+                }),
             )
             .on_action(cx.listener(|this, _: &SwitchFilesPane, window, cx| {
                 this.show_left_pane(LeftPane::Files, window, cx)
@@ -89,11 +97,17 @@ impl Render for NotekiApp {
             .on_action(cx.listener(|this, _: &SwitchTagsPane, window, cx| {
                 this.show_left_pane(LeftPane::Tags, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ShowOutlineAction, _, cx| {
-                this.show_right_pane(RightPane::Outline, cx)
+            .on_action(cx.listener(|this, _: &ShowOutlineAction, window, cx| {
+                this.show_right_pane(RightPane::Outline, window, cx)
             }))
-            .on_action(cx.listener(|this, _: &ShowBacklinksAction, _, cx| {
-                this.show_right_pane(RightPane::Backlinks, cx)
+            .on_action(cx.listener(|this, _: &ShowBacklinksAction, window, cx| {
+                this.show_right_pane(RightPane::Backlinks, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ShowTerminalAction, window, cx| {
+                this.show_right_pane(RightPane::Terminal, window, cx)
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTerminalAction, window, cx| {
+                this.toggle_terminal(window, cx)
             }))
             .on_action(
                 cx.listener(|this, _: &SwitchSearchPane, window, cx| this.show_search(window, cx)),
