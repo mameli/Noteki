@@ -188,6 +188,8 @@ impl NotekiApp {
         }
         self.docs
             .retain(|p, d| shown.contains(p) || d.is_only_on_screen() || d.should_save());
+        let keep: HashSet<String> = self.docs.keys().cloned().collect();
+        self.editor.update(cx, |ed, _| ed.prune_histories(&keep));
     }
 
     pub(super) fn set_editor_text(

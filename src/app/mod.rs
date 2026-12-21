@@ -233,6 +233,21 @@ pub fn remembered_vault(config: &AppConfig) -> Option<PathBuf> {
     vault_to_open(config, &settings::load(config.settings_path.as_deref()))
 }
 
+/// Returns unused malloc pages to the OS after large vault refreshes/switches.
+pub(super) fn trim_allocator() {
+    #[cfg(target_os = "macos")]
+    {
+        extern "C" {
+            fn malloc_zone_pressure_relief(zone: *mut std::ffi::c_void, goal: usize) -> usize;
+        }
+        // SAFETY: Passing NULL relieves all registered malloc zones; goal 0
+        // requests releasing as much unused memory as possible.
+        unsafe {
+            malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
+        }
+    }
+}
+
 /// Restores a minimized window on macOS before activating it.
 pub(super) fn reveal_window(window: &mut Window) {
     #[cfg(target_os = "macos")]

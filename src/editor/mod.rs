@@ -490,6 +490,10 @@ impl NoteEditor {
         cx.notify();
     }
 
+    pub fn prune_histories(&mut self, keep: &std::collections::HashSet<String>) {
+        self.histories.retain(|k, _| keep.contains(k));
+    }
+
     /// Shows another Note: its text, its cursor, and its own undo history
     /// (SPEC › Tabs: each keeps its own), kept by `key` while others show.
     pub fn open_note(&mut self, key: &str, text: &str, cursor: usize, cx: &mut Context<Self>) {

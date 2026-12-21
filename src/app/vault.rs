@@ -45,11 +45,16 @@ impl Vault {
         let scan = scan_vault(&self.root, &self.excluded)?;
         let mut notes = Vec::new();
         collect_notes(&scan, &mut notes);
-        self.corpus = self.corpus.refresh(&self.root, &notes, changed);
+        let corpus_changed = self.corpus.refresh_in_place(&self.root, &notes, changed);
         self.index = Arc::new(VaultIndex::from_tree(&scan));
-        self.tag_tree = build_tag_tree(&self.corpus);
+        if corpus_changed {
+            self.tag_tree = build_tag_tree(&self.corpus);
+        }
         self.notes = notes;
         self.scan = scan;
+        if corpus_changed {
+            trim_allocator();
+        }
         Ok(())
     }
 

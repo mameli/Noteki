@@ -8,10 +8,9 @@
 //! Laid out once with the line, painted every frame.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use gpui_kit::{
     point, px, size, App, Bounds, Corners, Font, FontId, FontStyle, FontWeight, GlyphId, Hsla,
@@ -335,83 +334,11 @@ fn glyph(ts: &WindowTextSystem, font: &str, ch: char, size: Pixels) -> Option<(F
     Some((run.font_id, run.glyphs.first()?.id))
 }
 
-/// The KaTeX fonts GPUI does not load (no `m`), by RaTeX's names.
-fn outline_faces() -> &'static HashMap<String, ttf_parser::Face<'static>> {
-    static FACES: OnceLock<HashMap<String, ttf_parser::Face<'static>>> = OnceLock::new();
-    FACES.get_or_init(|| {
-        let mut faces = HashMap::new();
-        for name in [
-            "Size1-Regular",
-            "Size2-Regular",
-            "Size3-Regular",
-            "Size4-Regular",
-        ] {
-            let Some(bytes) = ratex_katex_fonts::ttf_bytes(&format!("KaTeX_{name}.ttf")) else {
-                continue;
-            };
-            let bytes: &'static [u8] = match bytes {
-                std::borrow::Cow::Borrowed(b) => b,
-                std::borrow::Cow::Owned(b) => Box::leak(b.into_boxed_slice()),
-            };
-            if let Ok(face) = ttf_parser::Face::parse(bytes, 0) {
-                faces.insert(name.to_string(), face);
-            }
-        }
-        faces
-    })
-}
-
 /// The outline of `ch` in `font`, in em of the formula from the glyph's
-/// origin, when GPUI cannot draw that font's glyphs.
+/// origin, when GPUI cannot draw that font's glyphs. Reuses the font cache in
+/// `crate::core::math`.
 fn outline(font: &str, ch: char, scale: f64) -> Option<Rc<[PathCommand]>> {
-    let face = outline_faces().get(font)?;
-    let glyph = face.glyph_index(ch)?;
-    let mut out = Outline {
-        k: scale / f64::from(face.units_per_em()),
-        commands: Vec::new(),
-    };
-    face.outline_glyph(glyph, &mut out)?;
-    Some(out.commands.into())
-}
-
-/// Collects a glyph's outline in em, y downwards.
-struct Outline {
-    k: f64,
-    commands: Vec<PathCommand>,
-}
-
-impl ttf_parser::OutlineBuilder for Outline {
-    fn move_to(&mut self, x: f32, y: f32) {
-        let (x, y) = (f64::from(x) * self.k, -f64::from(y) * self.k);
-        self.commands.push(PathCommand::MoveTo { x, y });
-    }
-    fn line_to(&mut self, x: f32, y: f32) {
-        let (x, y) = (f64::from(x) * self.k, -f64::from(y) * self.k);
-        self.commands.push(PathCommand::LineTo { x, y });
-    }
-    fn quad_to(&mut self, x1: f32, y1: f32, x: f32, y: f32) {
-        let k = self.k;
-        self.commands.push(PathCommand::QuadTo {
-            x1: f64::from(x1) * k,
-            y1: -f64::from(y1) * k,
-            x: f64::from(x) * k,
-            y: -f64::from(y) * k,
-        });
-    }
-    fn curve_to(&mut self, x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32) {
-        let k = self.k;
-        self.commands.push(PathCommand::CubicTo {
-            x1: f64::from(x1) * k,
-            y1: -f64::from(y1) * k,
-            x2: f64::from(x2) * k,
-            y2: -f64::from(y2) * k,
-            x: f64::from(x) * k,
-            y: -f64::from(y) * k,
-        });
-    }
-    fn close(&mut self) {
-        self.commands.push(PathCommand::Close);
-    }
+    crate::core::math::glyph_outline(font, ch, scale).map(Into::into)
 }
 
 /// A colour the formula names (`\color{red}`); black, RaTeX's default, is the text's.

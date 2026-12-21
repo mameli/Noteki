@@ -90,6 +90,59 @@ impl Corpus {
         }))
     }
 
+    /// Re-reads only the notes in `changed` (or new to the list) in place;
+    /// unchanged notes are neither cloned nor re-read. Returns whether any
+    /// note was added, removed, renamed, or re-read.
+    pub fn refresh_in_place(
+        &mut self,
+        root: &Path,
+        notes: &[(String, String)],
+        changed: &HashSet<String>,
+    ) -> bool {
+        let mut dirty = false;
+        let listed: HashSet<&str> = notes.iter().map(|(_, p)| p.as_str()).collect();
+        let before_len = self.notes.len();
+        self.notes.retain(|n| listed.contains(n.path.as_str()));
+        if self.notes.len() != before_len {
+            dirty = true;
+            self.by_path = self
+                .notes
+                .iter()
+                .enumerate()
+                .map(|(i, n)| (n.path.clone(), i))
+                .collect();
+        }
+        for (name, path) in notes {
+            match self.by_path.get(path).copied() {
+                Some(idx) => {
+                    if self.notes[idx].name != *name {
+                        self.notes[idx].name = name.clone();
+                        dirty = true;
+                    }
+                    if changed.contains(path) {
+                        if let Ok(text) = read_note(root, path) {
+                            self.notes[idx].text = text;
+                            dirty = true;
+                        }
+                    }
+                }
+                None => {
+                    if let Ok(text) = read_note(root, path) {
+                        let idx = self.notes.len();
+                        self.by_path.insert(path.clone(), idx);
+                        self.notes.push(NoteText {
+                            name: name.clone(),
+                            path: path.clone(),
+                            text,
+                        });
+                        dirty = true;
+                    }
+                }
+            }
+        }
+        dirty
+    }
+
     /// Re-reads only the notes in `changed` (or new to the list); the others
     /// keep the text already in `self`.
     pub fn refresh(
@@ -98,17 +151,9 @@ impl Corpus {
         notes: &[(String, String)],
         changed: &HashSet<String>,
     ) -> Self {
-        Self::from_notes(notes.iter().filter_map(|(name, path)| {
-            let text = match self.get(path) {
-                Some(text) if !changed.contains(path) => text.to_string(),
-                _ => read_note(root, path).ok()?,
-            };
-            Some(NoteText {
-                name: name.clone(),
-                path: path.clone(),
-                text,
-            })
-        }))
+        let mut next = self.clone();
+        next.refresh_in_place(root, notes, changed);
+        next
     }
 
     pub fn from_notes(notes: impl IntoIterator<Item = NoteText>) -> Self {
