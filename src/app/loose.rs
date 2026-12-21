@@ -75,7 +75,7 @@ impl LooseFile {
             ..Default::default()
         };
         let open_path = path.clone();
-        let (handle, _) = gpui_kit::open_window(options, cx, |window, cx| {
+        let task = gpui_kit::open_window(options, cx, move |window, cx| {
             let palette = palette.unwrap_or_else(|| {
                 let p = crate::theme::apply_noteki_theme(
                     settings.theme_name,
@@ -87,12 +87,18 @@ impl LooseFile {
                 p
             });
             cx.new(|cx| Self::new(path, text, palette, &settings, window, cx))
+        });
+        cx.spawn(async move |cx| {
+            let Ok((handle, _)) = task.await else { return };
+            let _ = cx.update(|cx| {
+                cx.default_global::<OpenLooseFiles>()
+                    .0
+                    .insert(open_path, handle);
+                let _ = handle.update(cx, |_, window, _| super::reveal_window(window));
+                cx.activate(true);
+            });
         })
-        .map_err(|e| e.to_string())?;
-        cx.default_global::<OpenLooseFiles>()
-            .0
-            .insert(open_path, handle);
-        let _ = handle.update(cx, |_, window, _| super::reveal_window(window));
+        .detach();
         Ok(())
     }
 

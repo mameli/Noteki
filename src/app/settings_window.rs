@@ -63,7 +63,7 @@ impl SettingsWindow {
         app: gpui_kit::WeakEntity<NotekiApp>,
         main: AnyWindowHandle,
         cx: &mut App,
-    ) -> Option<AnyWindowHandle> {
+    ) -> gpui_kit::Task<gpui_kit::Result<(AnyWindowHandle, Entity<Self>)>> {
         let mut names = cx.text_system().all_font_names();
         names.retain(|n| !n.starts_with('.'));
         names.sort_by_key(|n| n.to_lowercase());
@@ -80,11 +80,9 @@ impl SettingsWindow {
             app_id: Some(super::APP_ID.into()),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        gpui_kit::open_window(options, cx, move |window, cx| {
             cx.new(|cx| Self::new(app, main, fonts, window, cx))
         })
-        .ok()
-        .map(|(handle, _)| handle)
     }
 
     fn new(

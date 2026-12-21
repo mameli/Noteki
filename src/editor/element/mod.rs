@@ -16,7 +16,7 @@ use std::sync::Arc;
 use gpui_kit::{
     fill, point, px, size, App, AvailableSpace, Bounds, ContentMask, Corners, DispatchPhase,
     Element, ElementId, ElementInputHandler, Entity, Font, FontWeight, GlobalElementId,
-    HighlightStyle, Hsla, ImageAssetLoader, InspectorElementId, IntoElement, LayoutId,
+    HighlightStyle, Hsla, ImageAssetLoader, InspectorElementId, LayoutId,
     MouseMoveEvent, MouseUpEvent, Pixels, Point, Resource, SharedString, Size, Style, TextAlign,
     TextRun, UnderlineStyle, Window, WindowTextSystem, WrappedLine,
 };
@@ -529,14 +529,6 @@ pub(super) struct EditorElement {
 impl EditorElement {
     pub(super) fn new(editor: Entity<NoteEditor>) -> Self {
         Self { editor }
-    }
-}
-
-impl IntoElement for EditorElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self {
-        self
     }
 }
 

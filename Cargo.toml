@@ -19,10 +19,10 @@ name = "noteki"
 path = "src/main.rs"
 
 [dependencies]
-gpui-kit = { version = "0.10.0", features = ["syntect"] }
+gpui-kit = { version = "1.1.0", features = ["syntect"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-notify = "7"
+notify = "9"
 similar = "2"
 # Find in a Note (already built in through syntect).
 regex = "1"
@@ -31,7 +31,7 @@ unicode-segmentation = "1"
 # feature already builds in, so they add nothing to the binary.
 syntect = { version = "5.3", default-features = false }
 two-face = { version = "0.4.5", default-features = false }
-imagesize = "0.13"
+imagesize = "0.15"
 dirs = "6"
 chrono = "0.4"
 # Export as HTML (see core::export).
@@ -50,7 +50,7 @@ ratex-katex-fonts = "0.1.16"
 ttf-parser = "0.25"
 # Mermaid diagrams as SVG, drawn by GPUI (see core::diagram).
 mermaid-rs-renderer = { version = "0.3.1", default-features = false }
-htmd = "0.6"
+htmd = "0.8"
 # Embedded terminal in the right sidebar (see core::terminal, terminal).
 alacritty_terminal = "0.26"
 portable-pty = "0.9"
@@ -69,7 +69,7 @@ dispatch2 = "0.3"
 raw-window-handle = "0.6"
 
 [dev-dependencies]
-gpui-kit = { version = "0.10.0", features = ["syntect", "test-support"] }
+gpui-kit = { version = "1.1.0", features = ["syntect", "test-support"] }
 
 # `cargo run` builds GPUI and the other dependencies optimized: unoptimized, the
 # editor lags at every keystroke. Noteki's own code stays quick to build.

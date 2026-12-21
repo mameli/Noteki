@@ -40,7 +40,9 @@ fn keystroke_timing(cx: &mut TestAppContext) {
         trash_dir: Some(dir.join("t")),
         slot: 0,
     };
-    let (window, app) = cx.update(|cx| {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let out = slot.clone();
+    cx.update(|cx| {
         gpui_kit::init(cx);
         register_keybindings(cx);
         let options = WindowOptions {
@@ -50,11 +52,16 @@ fn keystroke_timing(cx: &mut TestAppContext) {
             })),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        let task = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| NotekiApp::new(config, window, cx))
+        });
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.unwrap());
         })
-        .unwrap()
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, app) = slot.borrow_mut().take().unwrap();
     cx.update_window(window, |_, w, cx| {
         app.update(cx, |a, cx| a.open_path("Big.md", OpenIn::CurrentTab, w, cx))
     })
@@ -158,7 +165,9 @@ fn search_timing(cx: &mut TestAppContext) {
         trash_dir: Some(dir.join("t")),
         slot: 0,
     };
-    let (window, app) = cx.update(|cx| {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let out = slot.clone();
+    cx.update(|cx| {
         gpui_kit::init(cx);
         register_keybindings(cx);
         let options = WindowOptions {
@@ -168,11 +177,16 @@ fn search_timing(cx: &mut TestAppContext) {
             })),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        let task = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| NotekiApp::new(config, window, cx))
+        });
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.unwrap());
         })
-        .unwrap()
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, app) = slot.borrow_mut().take().unwrap();
     cx.run_until_parked();
     cx.update_window(window, |_, w, cx| {
         w.press("cmd-shift-f", cx);
@@ -231,7 +245,9 @@ fn scroll_timing(cx: &mut TestAppContext) {
         trash_dir: Some(dir.join("t")),
         slot: 0,
     };
-    let (window, app) = cx.update(|cx| {
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let out = slot.clone();
+    cx.update(|cx| {
         gpui_kit::init(cx);
         register_keybindings(cx);
         let options = WindowOptions {
@@ -241,11 +257,16 @@ fn scroll_timing(cx: &mut TestAppContext) {
             })),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, |window, cx| {
+        let task = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| NotekiApp::new(config, window, cx))
+        });
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.unwrap());
         })
-        .unwrap()
+        .detach();
     });
+    cx.run_until_parked();
+    let (window, app) = slot.borrow_mut().take().unwrap();
     cx.update_window(window, |_, w, cx| {
         app.update(cx, |a, cx| a.open_path("Big.md", OpenIn::CurrentTab, w, cx))
     })

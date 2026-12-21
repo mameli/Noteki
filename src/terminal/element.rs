@@ -4,7 +4,7 @@
 use gpui_kit::{
     fill, point, px, size, App, Bounds, ContentMask, DispatchPhase, Element, ElementId,
     ElementInputHandler, Entity, Font, FontStyle, FontWeight, GlobalElementId, Hsla,
-    InspectorElementId, IntoElement, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
+    InspectorElementId, LayoutId, MouseMoveEvent, MouseUpEvent, Pixels, SharedString,
     StrikethroughStyle, Style, TextAlign, TextRun, UnderlineStyle, Window,
 };
 
@@ -29,14 +29,6 @@ pub(super) struct TerminalPrepaint {
     line_height: Pixels,
     font_size: Pixels,
     font_family: SharedString,
-}
-
-impl IntoElement for TerminalElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
 }
 
 impl Element for TerminalElement {

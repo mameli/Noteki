@@ -67,6 +67,8 @@ fn open_app(
         trash_dir: Some(dir.join("Trash")),
         slot: 0,
     };
+    let slot = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let out = slot.clone();
     cx.update(|cx| {
         gpui_kit::init(cx);
         register_keybindings(cx);
@@ -78,12 +80,17 @@ fn open_app(
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             ..Default::default()
         };
-        let (window, app) = gpui_kit::open_window(options, cx, |window, cx| {
+        let task = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| NotekiApp::new(config, window, cx))
+        });
+        cx.spawn(async move |_| {
+            *out.borrow_mut() = Some(task.await.expect("window"));
         })
-        .expect("window");
-        (window, app)
-    })
+        .detach();
+    });
+    cx.run_until_parked();
+    let result = slot.borrow_mut().take().expect("window opened");
+    result
 }
 
 fn fixture(cx: &mut TestAppContext) -> Fixture {

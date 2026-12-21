@@ -224,11 +224,17 @@ impl NotekiApp {
         // Opened once this update is over: the new window reads the settings.
         let (app, main) = (cx.entity().downgrade(), window.window_handle());
         cx.defer(move |cx| {
-            let handle = settings_window::SettingsWindow::open(app.clone(), main, cx);
-            let shared = cx.default_global::<SharedSettings>();
-            shared.handle = handle;
-            shared.opening = false;
-            let _ = app.update(cx, |a, _| a.settings_window = handle);
+            let task = settings_window::SettingsWindow::open(app.clone(), main, cx);
+            cx.spawn(async move |cx| {
+                let handle = task.await.ok().map(|(h, _)| h);
+                let _ = cx.update(|cx| {
+                    let shared = cx.default_global::<SharedSettings>();
+                    shared.handle = handle;
+                    shared.opening = false;
+                    let _ = app.update(cx, |a, _| a.settings_window = handle);
+                });
+            })
+            .detach();
         });
     }
 

@@ -201,7 +201,7 @@ impl gpui_kit::Global for OpenWindows {}
 pub fn open_noteki_window(
     config: AppConfig,
     cx: &mut App,
-) -> Option<(gpui_kit::AnyWindowHandle, Entity<NotekiApp>)> {
+) -> gpui_kit::Task<gpui_kit::Result<(gpui_kit::AnyWindowHandle, Entity<NotekiApp>)>> {
     use gpui_kit::{px, size, Bounds, WindowBounds, WindowOptions};
     let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
     let options = WindowOptions {
@@ -214,7 +214,6 @@ pub fn open_noteki_window(
     gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| NotekiApp::new(config, window, cx))
     })
-    .ok()
 }
 
 /// The Vault's windows still open (not the Loose files').
@@ -302,19 +301,35 @@ pub fn hand_over(paths: &[PathBuf], config: &AppConfig, cx: &mut App) {
         .iter()
         .find(|a| Some(a.read(cx).window) == front)
         .or(open.first())
-        .map(|a| (a.read(cx).window, a.clone()))
-        .or_else(|| open_noteki_window(config.clone(), cx));
-    let Some((handle, app)) = target else { return };
-    // `open_external` brings this window forward, unless the file opens in a
-    // Loose file's window of its own.
-    let _ = handle.update(cx, |_, window, cx| {
-        for path in &paths {
-            app.update(cx, |a, cx| a.open_external(path, window, cx));
-        }
-    });
-    // `window.activate_window()` only orders the window forward inside Noteki;
-    // bring the app itself in front of the caller (Takku, Finder, terminal).
-    cx.activate(true);
+        .map(|a| (a.read(cx).window, a.clone()));
+    if let Some((handle, app)) = target {
+        // `open_external` brings this window forward, unless the file opens in a
+        // Loose file's window of its own.
+        let _ = handle.update(cx, |_, window, cx| {
+            for path in &paths {
+                app.update(cx, |a, cx| a.open_external(path, window, cx));
+            }
+        });
+        // `window.activate_window()` only orders the window forward inside Noteki;
+        // bring the app itself in front of the caller (Takku, Finder, terminal).
+        cx.activate(true);
+        return;
+    }
+    let task = open_noteki_window(config.clone(), cx);
+    cx.spawn(async move |cx| {
+        let Ok((handle, app)) = task.await else {
+            return;
+        };
+        let _ = cx.update(|cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                for path in &paths {
+                    app.update(cx, |a, cx| a.open_external(path, window, cx));
+                }
+            });
+            cx.activate(true);
+        });
+    })
+    .detach();
 }
 
 /// From a Loose file's window, the commands of the Vault's window (New Note,
@@ -328,14 +343,21 @@ pub fn register_vault_commands(config: AppConfig, cx: &mut App) {
         if open.iter().any(|a| Some(a.read(cx).window) == front) {
             return;
         }
-        let handle = match open.first() {
-            Some(a) => Some(a.read(cx).window),
-            None => open_noteki_window(config.clone(), cx).map(|(h, _)| h),
-        };
-        if let Some(handle) = handle {
+        if let Some(a) = open.first() {
+            let handle = a.read(cx).window;
             let _ = handle.update(cx, |_, window, _| reveal_window(window));
             cx.activate(true);
+            return;
         }
+        let task = open_noteki_window(config.clone(), cx);
+        cx.spawn(async move |cx| {
+            let Ok((handle, _)) = task.await else { return };
+            let _ = cx.update(|cx| {
+                let _ = handle.update(cx, |_, window, _| reveal_window(window));
+                cx.activate(true);
+            });
+        })
+        .detach();
     }
     let c = config.clone();
     cx.on_action(move |_: &NewNoteAction, cx| bring_vault(&c, cx));
@@ -352,9 +374,14 @@ pub fn register_vault_commands(config: AppConfig, cx: &mut App) {
 /// Noteki still running), as Mac apps do; with windows open, nothing.
 pub fn reopen(config: &AppConfig, cx: &mut App) {
     if cx.windows().is_empty() {
-        if let Some((handle, _)) = open_noteki_window(config.clone(), cx) {
-            let _ = handle.update(cx, |_, window, _| reveal_window(window));
-        }
+        let task = open_noteki_window(config.clone(), cx);
+        cx.spawn(async move |cx| {
+            let Ok((handle, _)) = task.await else { return };
+            let _ = cx.update(|cx| {
+                let _ = handle.update(cx, |_, window, _| reveal_window(window));
+            });
+        })
+        .detach();
     }
 }
 
@@ -797,7 +824,7 @@ impl NotekiApp {
         };
         // Opened once this update is over: the new window reads the settings file.
         cx.defer(move |cx| {
-            open_noteki_window(config, cx);
+            open_noteki_window(config, cx).detach();
         });
     }
 

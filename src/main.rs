@@ -95,12 +95,13 @@ fn main() {
             launch_urls.extend(urls);
         }
         if launch_urls.is_empty() {
-            open_noteki_window(config.clone(), cx).expect("failed to open the Noteki window");
+            open_noteki_window(config.clone(), cx).detach();
         } else {
             let paths: Vec<PathBuf> = launch_urls.iter().filter_map(|u| url_to_path(u)).collect();
-            hand_over(&paths, &config, cx);
-            if cx.windows().is_empty() {
-                open_noteki_window(config.clone(), cx).expect("failed to open the Noteki window");
+            if paths.is_empty() {
+                open_noteki_window(config.clone(), cx).detach();
+            } else {
+                hand_over(&paths, &config, cx);
             }
         }
         cx.activate(true);
