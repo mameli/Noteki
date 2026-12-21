@@ -66,6 +66,10 @@ impl NoteDoc {
         self.deleted
     }
 
+    pub fn force_write(&self) -> bool {
+        self.force_write
+    }
+
     /// Text that exists only on screen: closing it would lose something.
     pub fn is_only_on_screen(&self) -> bool {
         self.has_conflict() || (self.deleted && !self.buffer.is_empty())
@@ -151,6 +155,8 @@ impl NoteDoc {
             Some(disk) => {
                 self.base = disk.clone();
                 self.buffer = disk;
+                self.deleted = false;
+                self.force_write = false;
                 true
             }
             None => false,

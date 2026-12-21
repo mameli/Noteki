@@ -168,7 +168,7 @@ pub(super) fn scan_inline(s: &str, from: usize, to: usize, out: &mut Vec<Inline>
             b'[' => {
                 if let Some(close_br) = find_in(s, i + 1, to, "]") {
                     if close_br + 1 < to && b[close_br + 1] == b'(' {
-                        if let Some(close_paren) = find_in(s, close_br + 2, to, ")") {
+                        if let Some(close_paren) = find_closing_paren(s, close_br + 2, to) {
                             out.push(Inline {
                                 kind: InlineKind::MarkdownLink,
                                 range: i..close_paren + 1,
@@ -318,6 +318,37 @@ pub fn wikilink_at(text: &str, offset: usize) -> Option<Wikilink> {
         .map(|(_, tok)| Wikilink::parse(&text[tok.inner]))
 }
 
+fn find_closing_paren(s: &str, from: usize, to: usize) -> Option<usize> {
+    let b = s.as_bytes();
+    let mut depth = 1usize;
+    let mut i = from;
+    while i < to {
+        match b[i] {
+            b'\\' => i += 1,
+            b'(' => depth += 1,
+            b')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+fn link_destination(dest: &str) -> &str {
+    let dest = dest.trim_start();
+    if let Some(rest) = dest.strip_prefix('<') {
+        if let Some(end) = rest.find('>') {
+            return &rest[..end];
+        }
+    }
+    dest.split_whitespace().next().unwrap_or("")
+}
+
 /// What a line holding only an image Embed points at: `![[target]]` gives
 /// `target`, `![alt](path)` gives `path`.
 pub fn image_embed(line: &str) -> Option<&str> {
@@ -327,8 +358,8 @@ pub fn image_embed(line: &str) -> Option<&str> {
     }
     let rest = t.strip_prefix("![")?.strip_suffix(')')?;
     let (_, dest) = rest.split_once("](")?;
-    let dest = dest.split_whitespace().next()?;
-    Some(dest.trim_start_matches('<').trim_end_matches('>'))
+    let url = link_destination(dest);
+    (!url.is_empty()).then_some(url)
 }
 
 /// A callout's `[!type]` (with a `-` or `+` and the space after) at the start
@@ -443,8 +474,7 @@ pub fn link_at(text: &str, offset: usize) -> Option<(Range<usize>, Link)> {
             InlineKind::MarkdownLink => {
                 // `[label](destination "title")`: the destination, without a title.
                 let dest = &line.text[tok.inner.end + 2..tok.range.end - 1];
-                let url = dest.split_whitespace().next().unwrap_or("");
-                let url = url.trim_start_matches('<').trim_end_matches('>');
+                let url = link_destination(dest);
                 (!url.is_empty()).then(|| (range, Link::Url(url.to_string())))
             }
             _ => None,

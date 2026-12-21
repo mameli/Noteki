@@ -4,9 +4,13 @@ use std::collections::BTreeMap;
 /// Three-way line-by-line merge (matching NotekiCore's `Merge.swift`).
 /// Returns `None` on conflict.
 pub fn merge_three_way(base: &str, mine: &str, theirs: &str) -> Option<String> {
-    let base_lines = split_lines(base);
-    let mine_lines = split_lines(mine);
-    let theirs_lines = split_lines(theirs);
+    let use_crlf = mine.contains("\r\n");
+    let base_norm = base.replace("\r\n", "\n");
+    let mine_norm = mine.replace("\r\n", "\n");
+    let theirs_norm = theirs.replace("\r\n", "\n");
+    let base_lines = split_lines(&base_norm);
+    let mine_lines = split_lines(&mine_norm);
+    let theirs_lines = split_lines(&theirs_norm);
 
     let in_mine = unchanged_map(&base_lines, &mine_lines);
     let in_theirs = unchanged_map(&base_lines, &theirs_lines);
@@ -36,7 +40,12 @@ pub fn merge_three_way(base: &str, mine: &str, theirs: &str) -> Option<String> {
         &theirs_lines[theirs_start..],
     )?;
     merged.extend_from_slice(last);
-    Some(merged.join("\n"))
+    let joined = merged.join("\n");
+    if use_crlf {
+        Some(joined.replace('\n', "\r\n"))
+    } else {
+        Some(joined)
+    }
 }
 
 /// Where `offset` in `old` stands in `new`, after another app changed the

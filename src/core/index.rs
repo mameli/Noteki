@@ -177,9 +177,9 @@ pub fn extract_outline(text: &str) -> Vec<HeadingItem> {
             continue;
         };
         let underline = next.text.trim();
-        let level = if underline.len() >= 3 && underline.bytes().all(|b| b == b'=') {
+        let level = if underline.len() >= 2 && underline.bytes().all(|b| b == b'=') {
             1
-        } else if underline.len() >= 3 && underline.bytes().all(|b| b == b'-') {
+        } else if underline.len() >= 2 && underline.bytes().all(|b| b == b'-') {
             2
         } else {
             continue;

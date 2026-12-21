@@ -160,9 +160,22 @@ impl Tabs {
     }
 
     /// Goes back in the active tab's history; returns the path now shown.
+    /// If another tab already shows that path, switches to it instead of
+    /// opening a duplicate.
     pub fn back(&mut self) -> Option<&Tab> {
-        let tab = self.active.and_then(|i| self.tabs.get_mut(i))?;
-        let (path, cursor) = tab.back.pop()?;
+        let active = self.active?;
+        let (path, cursor) = self.tabs.get(active)?.back.last()?.clone();
+        if let Some(existing) = self
+            .tabs
+            .iter()
+            .position(|t| t.path == path)
+            .filter(|&j| j != active)
+        {
+            self.active = Some(existing);
+            return self.active();
+        }
+        let tab = self.tabs.get_mut(active)?;
+        tab.back.pop()?;
         let old = std::mem::replace(&mut tab.path, path);
         tab.forward
             .push((old, std::mem::replace(&mut tab.cursor, cursor)));
@@ -170,8 +183,19 @@ impl Tabs {
     }
 
     pub fn forward(&mut self) -> Option<&Tab> {
-        let tab = self.active.and_then(|i| self.tabs.get_mut(i))?;
-        let (path, cursor) = tab.forward.pop()?;
+        let active = self.active?;
+        let (path, cursor) = self.tabs.get(active)?.forward.last()?.clone();
+        if let Some(existing) = self
+            .tabs
+            .iter()
+            .position(|t| t.path == path)
+            .filter(|&j| j != active)
+        {
+            self.active = Some(existing);
+            return self.active();
+        }
+        let tab = self.tabs.get_mut(active)?;
+        tab.forward.pop()?;
         let old = std::mem::replace(&mut tab.path, path);
         tab.back
             .push((old, std::mem::replace(&mut tab.cursor, cursor)));
@@ -310,5 +334,16 @@ mod tests {
         assert_eq!(t.remove("G"), vec!["G/a.md".to_string()]);
         assert_eq!(paths(&t), vec!["Fx.md"]);
         assert_eq!(rename_target("Fx.md", "F", "G"), None);
+    }
+
+    #[test]
+    fn back_does_not_duplicate_note_open_in_another_tab() {
+        let mut t = Tabs::default();
+        t.open("a.md", OpenIn::NewTab);
+        t.open("b.md", OpenIn::CurrentTab);
+        t.open("a.md", OpenIn::NewTab);
+        t.activate(0);
+        assert_eq!(t.back().map(|t| t.path.clone()), Some("a.md".into()));
+        assert_eq!(paths(&t), vec!["b.md", "a.md"]);
     }
 }

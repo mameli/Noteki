@@ -136,7 +136,7 @@ fn blocks(lines: &[Line]) -> Vec<Range<usize>> {
         if line.kind != BlockKind::Text {
             continue;
         }
-        if line.text.matches("%%").count() % 2 == 1 {
+        if comment_marks_outside_code(line.text).len() % 2 == 1 {
             comment = !comment;
         }
         if !comment && line.text.trim().is_empty() {
@@ -188,19 +188,6 @@ impl BlockStyles {
             let (first, last) = (&lines[block.start], &lines[block.end - 1]);
             let source = &text[first.start..last.start + last.text.len()];
             let key = (before, source.to_string());
-            if let Some(l) = lines[block.clone()]
-                .iter()
-                .rev()
-                .find(|l| !l.text.trim().is_empty())
-            {
-                before = if list_item(l.text).is_some() || l.text.starts_with([' ', '\t']) {
-                    Before::ListOrIndented
-                } else {
-                    Before::Text
-                };
-            } else if before == Before::Nothing {
-                before = Before::Text;
-            }
             let styles = match self.kept.remove(&key).or_else(|| kept.get(&key).cloned()) {
                 Some(styles) => styles,
                 None => {
@@ -225,6 +212,25 @@ impl BlockStyles {
                     styled.into_iter().map(Rc::new).collect()
                 }
             };
+            if let Some((offset, l)) = lines[block.clone()]
+                .iter()
+                .enumerate()
+                .rev()
+                .find(|(_, l)| !l.text.trim().is_empty())
+            {
+                let is_code = styles
+                    .get(offset)
+                    .is_some_and(|s| matches!(s.decoration, Some(Decoration::Code(_))));
+                before = if !is_code
+                    && (list_item(l.text).is_some() || l.text.starts_with([' ', '\t']))
+                {
+                    Before::ListOrIndented
+                } else {
+                    Before::Text
+                };
+            } else if before == Before::Nothing {
+                before = Before::Text;
+            }
             out.extend(styles.iter().cloned());
             kept.insert(key, styles);
         }
@@ -362,13 +368,43 @@ pub fn style_lines(text: &str, spans: &[MdSpan], cx: Context) -> Vec<LineStyle> 
 
 /// A Comment across lines: from a line with an unpaired `%%` to the next.
 /// The lines between are Comments; the `%%` that open and close are hidden.
+/// Byte offsets of `%%` outside inline backtick code spans on `line`.
+fn comment_marks_outside_code(line: &str) -> Vec<usize> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut tick_len = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let len = i - start;
+            if tick_len == 0 {
+                tick_len = len;
+            } else if tick_len == len {
+                tick_len = 0;
+            }
+            continue;
+        }
+        if tick_len == 0 && i + 1 < bytes.len() && bytes[i] == b'%' && bytes[i + 1] == b'%' {
+            out.push(i);
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 fn comment_lines(lines: &[Line], clipped: &mut [Vec<(Range<usize>, MdSpanKind)>]) {
     let mut open = false;
     for (i, line) in lines.iter().enumerate() {
         if line.kind != BlockKind::Text {
             continue;
         }
-        let marks: Vec<usize> = line.text.match_indices("%%").map(|(p, _)| p).collect();
+        let marks = comment_marks_outside_code(line.text);
         let len = line.text.len();
         let spans = &mut clipped[i];
         match (open, marks.len() % 2 == 1) {
@@ -434,11 +470,15 @@ fn indented_code(lines: &[Line]) -> Vec<Option<CodePart>> {
     while i < lines.len() {
         let after_blank = i == 0 || lines[i - 1].text.trim().is_empty();
         // Under a list item (its continuation), indented text is no code.
+        // A preceding indented code block does not count as a list item.
         let under_list = lines[..i]
             .iter()
+            .enumerate()
             .rev()
-            .find(|l| !l.text.trim().is_empty())
-            .is_some_and(|l| list_item(l.text).is_some() || l.text.starts_with([' ', '\t']));
+            .find(|(_, l)| !l.text.trim().is_empty())
+            .is_some_and(|(j, l)| {
+                out[j].is_none() && (list_item(l.text).is_some() || l.text.starts_with([' ', '\t']))
+            });
         if indented(&lines[i]) && after_blank && !under_list {
             let start = i;
             while i < lines.len() && indented(&lines[i]) {

@@ -93,6 +93,7 @@ impl EditBuffer {
     pub fn set_text(&mut self, text: impl Into<String>, cursor: usize, history: History) {
         self.text = text.into();
         self.marked = None;
+        self.extra.clear();
         self.selection = Selection::caret(self.clamp(cursor));
         self.history = history;
     }
@@ -100,6 +101,7 @@ impl EditBuffer {
     /// Replaces the whole text with `text` as one undoable step (a reload or
     /// a Merge of another app's change), the cursor at `cursor`.
     pub fn replace_all(&mut self, text: &str, cursor: usize) {
+        self.extra.clear();
         if let Some(edit) = diff(&self.text, text) {
             let before = self.selection;
             self.text
@@ -567,5 +569,23 @@ mod tests {
         assert_eq!(b.text(), "1! due 1! tre 1!");
         b.move_to(0, false);
         assert_eq!(b.selections().len(), 1, "moving keeps one selection");
+    }
+
+    #[test]
+    fn set_text_and_replace_all_clear_extra_cursors() {
+        let mut b = EditBuffer::new("foo bar foo baz foo");
+        b.set_selection(0, 3);
+        assert!(b.select_next_occurrence());
+        assert!(!b.extra.is_empty());
+        b.set_text("x", 0, History::default());
+        b.insert("!");
+        assert_eq!(b.text(), "!x");
+
+        b.set_text("alpha beta alpha", 0, History::default());
+        b.set_selection(0, 5);
+        assert!(b.select_next_occurrence());
+        b.replace_all("z", 0);
+        b.insert("!");
+        assert_eq!(b.text(), "!z");
     }
 }

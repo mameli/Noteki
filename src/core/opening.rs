@@ -22,13 +22,24 @@ pub enum Opened {
 pub fn url_to_path(url: &str) -> Option<PathBuf> {
     let rest = url.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
+    // Reject non-localhost authorities (e.g. `file://otherhost/...`).
+    if !rest.starts_with('/') {
+        return None;
+    }
+    let rest = rest.split(['#', '?']).next().unwrap_or(rest);
     Some(PathBuf::from(crate::core::markdown::percent_decode(rest)))
 }
 
 /// Where `path` goes, for a Vault at `root` whose listed files and folders
 /// `listed` knows (`Some(is_folder)`).
 pub fn route(root: Option<&Path>, path: &Path, listed: impl Fn(&str) -> Option<bool>) -> Opened {
-    if let Some(rel) = root.and_then(|r| path.strip_prefix(r).ok()) {
+    let canon_path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let rel = root.and_then(|r| {
+        let canon_root = std::fs::canonicalize(r).unwrap_or_else(|_| r.to_path_buf());
+        strip_prefix_case_aware(&canon_path, &canon_root)
+            .or_else(|| strip_prefix_case_aware(path, r))
+    });
+    if let Some(rel) = rel {
         let rel = rel.to_string_lossy().trim_end_matches('/').to_string();
         if rel.is_empty() {
             return Opened::Folder(String::new());
@@ -46,6 +57,27 @@ pub fn route(root: Option<&Path>, path: &Path, listed: impl Fn(&str) -> Option<b
     } else {
         Opened::Nothing
     }
+}
+
+fn strip_prefix_case_aware<'a>(path: &'a Path, root: &Path) -> Option<&'a Path> {
+    if let Ok(rel) = path.strip_prefix(root) {
+        return Some(rel);
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut p_it = path.components();
+        for r_comp in root.components() {
+            let p_comp = p_it.next()?;
+            let a = p_comp.as_os_str().to_str()?;
+            let b = r_comp.as_os_str().to_str()?;
+            if a.to_lowercase() != b.to_lowercase() {
+                return None;
+            }
+        }
+        return Some(p_it.as_path());
+    }
+    #[cfg(not(target_os = "macos"))]
+    None
 }
 
 /// A Markdown or text file, by its extension: what opens as a Loose file.
@@ -69,6 +101,9 @@ pub fn prepare_for_command(
     let shown = arg.display();
     let path = cwd.join(arg);
     if !path.exists() {
+        if path.symlink_metadata().is_ok() {
+            return Err(format!("{shown}: broken symlink"));
+        }
         if !is_text(&path) {
             return Err(format!("{shown}: no such file"));
         }
@@ -147,6 +182,15 @@ mod tests {
             url_to_path("file:///Users/a/My%20Note.md"),
             Some(PathBuf::from("/Users/a/My Note.md"))
         );
+        assert_eq!(
+            url_to_path("file:///Users/a/Note.md#heading"),
+            Some(PathBuf::from("/Users/a/Note.md"))
+        );
+        assert_eq!(
+            url_to_path("file:///Users/a/Note.md?open=1"),
+            Some(PathBuf::from("/Users/a/Note.md"))
+        );
+        assert_eq!(url_to_path("file://otherhost/Users/a/Note.md"), None);
     }
 
     #[test]

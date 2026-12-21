@@ -45,22 +45,23 @@ const SINGLE_QUOTE: u16 = b'\'' as u16;
 const BACKSLASH: u16 = b'\\' as u16;
 
 fn is_indicator(u: u16) -> bool {
-    matches!(
-        u as u8,
-        b'[' | b']'
-            | b'{'
-            | b'}'
-            | b'>'
-            | b'|'
-            | b'*'
-            | b'&'
-            | b'!'
-            | b'%'
-            | b'@'
-            | b'`'
-            | b','
-            | b'?'
-    )
+    u < 128
+        && matches!(
+            u as u8,
+            b'[' | b']'
+                | b'{'
+                | b'}'
+                | b'>'
+                | b'|'
+                | b'*'
+                | b'&'
+                | b'!'
+                | b'%'
+                | b'@'
+                | b'`'
+                | b','
+                | b'?'
+        )
 }
 
 /// Returns the 1-based line number of the closing `---` (or `...`) if frontmatter is present.
@@ -464,5 +465,11 @@ mod tests {
             extract_frontmatter_tags(yaml),
             vec!["work".to_string(), "meeting".to_string()]
         );
+    }
+
+    #[test]
+    fn unicode_chars_with_indicator_low_bytes_parse_cleanly() {
+        let text = "---\ntitle: Šibenik\nauthor: Слава\ntags:\n  - Žilina\n  - проект\n---\nBody";
+        assert_eq!(extract_frontmatter_tags(text), vec!["Žilina", "проект"]);
     }
 }

@@ -562,17 +562,24 @@ pub fn encode_key(
         }
     }
 
-    // Alt+<char> (Meta) when not producing a composed character on macOS, or
-    // explicit ASCII key with Alt.
+    // Alt+<char> (Meta): send ESC + ASCII letter for readline shortcuts even
+    // when macOS maps Option+letter to a non-ASCII symbol (e.g. Option+f -> ƒ),
+    // while letting EU/Italian Option-typed ASCII punctuation (`@`, `#`, `[`,
+    // `]`, `{`, `}`, `~`, `|`, `\`) and symbols pass through to text input.
     if mods.alt && key.len() == 1 {
-        let mut out = Vec::with_capacity(4);
-        out.push(0x1b);
         if let Some(ch) = key_char {
-            out.extend_from_slice(ch.as_bytes());
-        } else {
-            out.extend_from_slice(key.as_bytes());
+            if ch == key {
+                return Some(format!("\x1b{key}").into_bytes());
+            }
+            if ch.is_ascii() {
+                return None;
+            }
+            if key.as_bytes()[0].is_ascii_alphabetic() {
+                return Some(format!("\x1b{key}").into_bytes());
+            }
+            return None;
         }
-        return Some(out);
+        return Some(format!("\x1b{key}").into_bytes());
     }
 
     None
@@ -589,7 +596,7 @@ fn ctrl_byte(key: &str) -> Option<u8> {
             b'\\' | b'4' => Some(0x1c),
             b']' | b'5' => Some(0x1d),
             b'^' | b'6' => Some(0x1e),
-            b'_' | b'-' | b'7' => Some(0x1f),
+            b'_' | b'-' | b'/' | b'7' => Some(0x1f),
             b'?' | b'8' => Some(0x7f),
             _ => None,
         };
@@ -785,6 +792,17 @@ mod tests {
 
         assert_eq!(encode_key("c", None, ctrl, TermMode::NONE), Some(vec![0x03]));
         assert_eq!(encode_key("d", None, ctrl, TermMode::NONE), Some(vec![0x04]));
+        assert_eq!(encode_key("/", None, ctrl, TermMode::NONE), Some(vec![0x1f]));
+        let alt = KeyMods {
+            alt: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            encode_key("f", Some("ƒ"), alt, TermMode::NONE),
+            Some(b"\x1bf".to_vec())
+        );
+        assert_eq!(encode_key("è", Some("["), alt, TermMode::NONE), None);
+        assert_eq!(encode_key("+", Some("]"), alt, TermMode::NONE), None);
         assert_eq!(
             encode_key("enter", None, none, TermMode::NONE),
             Some(b"\r".to_vec())

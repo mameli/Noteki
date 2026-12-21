@@ -188,7 +188,7 @@ fn scan_dir(
                 });
             }
         } else if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-            if ext == NOTE_EXT {
+            if ext.eq_ignore_ascii_case(NOTE_EXT) {
                 let stem = path
                     .file_stem()
                     .and_then(|s| s.to_str())
@@ -236,20 +236,27 @@ pub fn read_note(root: &Path, rel_path: &str) -> Result<String, String> {
 
 pub fn write_note_atomic(root: &Path, rel_path: &str, content: &str) -> Result<(), String> {
     let abs = resolve_vault_path(root, rel_path)?;
-    let parent = abs
+    // Preserve symlinks by writing through to the symlink's target.
+    let target = if abs
+        .symlink_metadata()
+        .is_ok_and(|m| m.file_type().is_symlink())
+    {
+        fs::canonicalize(&abs).unwrap_or(abs)
+    } else {
+        abs
+    };
+    let parent = target
         .parent()
         .ok_or_else(|| format!("Invalid path {rel_path}"))?;
     fs::create_dir_all(parent).map_err(|e| format!("Could not create folder: {e}"))?;
 
+    let existing_perms = fs::metadata(&target).ok().map(|m| m.permissions());
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0);
-    let file_name = abs
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("note.md");
-    let tmp = parent.join(format!(".{file_name}.{stamp}.noteki.tmp"));
+    // Keep the temp name short so files near NAME_MAX still save.
+    let tmp = parent.join(format!(".noteki-{stamp}.tmp"));
 
     {
         let mut f = OpenOptions::new()
@@ -262,8 +269,11 @@ pub fn write_note_atomic(root: &Path, rel_path: &str, content: &str) -> Result<(
             return Err(format!("Could not write note: {e}"));
         }
     }
+    if let Some(perms) = existing_perms {
+        let _ = fs::set_permissions(&tmp, perms);
+    }
 
-    if let Err(e) = fs::rename(&tmp, &abs) {
+    if let Err(e) = fs::rename(&tmp, &target) {
         let _ = fs::remove_file(&tmp);
         return Err(format!("Could not replace note: {e}"));
     }
@@ -398,7 +408,7 @@ pub fn rename_item(
         return Ok(new_rel);
     }
     let new_abs = resolve_vault_path(root, &new_rel)?;
-    if !old_rel.eq_ignore_ascii_case(&new_rel) && exists_case_insensitive(root, &new_rel) {
+    if old_rel.to_lowercase() != new_rel.to_lowercase() && exists_case_insensitive(root, &new_rel) {
         return Err(format!("Already exists: {new_rel}"));
     }
     fs::rename(&old_abs, &new_abs).map_err(|e| format!("Could not rename: {e}"))?;
@@ -467,12 +477,14 @@ fn move_into(abs: &Path, dir: &Path) -> Result<(), String> {
     }
     let file_name = abs.file_name().and_then(|s| s.to_str()).unwrap_or("item");
     let mut dest = dir.join(file_name);
-    if dest.exists() {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        dest = dir.join(format!("{file_name}.{stamp}"));
+    if dest.exists() || dest.symlink_metadata().is_ok() {
+        for n in 1u64.. {
+            let candidate = dir.join(format!("{file_name}.{n}"));
+            if !candidate.exists() && candidate.symlink_metadata().is_err() {
+                dest = candidate;
+                break;
+            }
+        }
     }
     fs::rename(abs, &dest).map_err(|e| e.to_string())
 }
@@ -729,6 +741,28 @@ mod tests {
             read_note(&dir, "Folder/Note.md").unwrap(),
             "Line 1\nLine 2\n"
         );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn trash_collision_same_second_preserves_both_items() {
+        let dir = std::env::temp_dir().join(format!("noteki-trash-col-{}", std::process::id()));
+        let vault = dir.join("vault");
+        let trash = dir.join("trash");
+        fs::create_dir_all(vault.join("a")).unwrap();
+        fs::create_dir_all(vault.join("b")).unwrap();
+        fs::create_dir_all(&trash).unwrap();
+        fs::write(vault.join("a/dup.md"), "first").unwrap();
+        fs::write(vault.join("b/dup.md"), "second").unwrap();
+        move_to_trash(&vault, "a/dup.md", Some(&trash)).unwrap();
+        move_to_trash(&vault, "b/dup.md", Some(&trash)).unwrap();
+        let contents: Vec<String> = fs::read_dir(&trash)
+            .unwrap()
+            .map(|e| fs::read_to_string(e.unwrap().path()).unwrap())
+            .collect();
+        assert_eq!(contents.len(), 2);
+        assert!(contents.contains(&"first".to_string()));
+        assert!(contents.contains(&"second".to_string()));
         let _ = fs::remove_dir_all(&dir);
     }
 }

@@ -22,7 +22,7 @@ fn export_source(text: &str) -> String {
                 continue;
             }
         }
-        let marks: Vec<usize> = line.text.match_indices("%%").map(|(p, _)| p).collect();
+        let marks = comment_marks_outside_code(line.text);
         let odd = marks.len() % 2 == 1;
         let shown = match (in_comment, odd) {
             (false, false) => Some(line.text.to_string()),
@@ -153,6 +153,36 @@ fn put_figures(html: &str, figures: &[String]) -> String {
     html
 }
 
+/// Byte offsets of `%%` outside inline backtick code spans on `line`.
+fn comment_marks_outside_code(line: &str) -> Vec<usize> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut tick_len = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'`' {
+            let start = i;
+            while i < bytes.len() && bytes[i] == b'`' {
+                i += 1;
+            }
+            let len = i - start;
+            if tick_len == 0 {
+                tick_len = len;
+            } else if tick_len == len {
+                tick_len = 0;
+            }
+            continue;
+        }
+        if tick_len == 0 && i + 1 < bytes.len() && bytes[i] == b'%' && bytes[i + 1] == b'%' {
+            out.push(i);
+            i += 2;
+            continue;
+        }
+        i += 1;
+    }
+    out
+}
+
 /// Links to Notes are their text: the page stands alone.
 fn unlink_notes(html: &str) -> String {
     let re = regex::Regex::new(&format!(
@@ -161,10 +191,23 @@ fn unlink_notes(html: &str) -> String {
     ))
     .expect("valid pattern");
     let html = re.replace_all(html, "<span class=\"wikilink\">$1</span>");
-    // Allowed for our own addresses only: a script address stays dead.
-    let script = regex::Regex::new(r#"(?i)href="\s*(javascript|vbscript|data):[^"]*""#)
+    // Allowed for our own addresses only: strip any unsafe or non-web scheme.
+    let href_re = regex::Regex::new(r#"(?i)href="([^"]*)""#).expect("valid pattern");
+    let html = href_re.replace_all(&html, |c: &regex::Captures| {
+        let val = c[1].trim_start();
+        if let Some((scheme, _)) = val.split_once(':') {
+            let has_path_sep_first = scheme.contains(['/', '?', '#']);
+            let lower = scheme.to_ascii_lowercase();
+            let safe = has_path_sep_first || matches!(lower.as_str(), "http" | "https" | "mailto" | "tel");
+            if !safe {
+                return "href=\"\"".to_string();
+            }
+        }
+        c[0].to_string()
+    });
+    let attr_re = regex::Regex::new(r#"(?i)\b(src|action|formaction)="\s*(javascript|vbscript|file):[^"]*""#)
         .expect("valid pattern");
-    script.replace_all(&html, "href=\"\"").into_owned()
+    attr_re.replace_all(&html, "$1=\"\"").into_owned()
 }
 
 /// Every `<img src>` of the Vault as a `data:` address; a web address stays.

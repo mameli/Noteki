@@ -141,7 +141,7 @@ pub fn toggle_comment(text: &str, selection: Range<usize>) -> Change {
     if let Some(bare) = inner
         .strip_prefix("%%")
         .and_then(|s| s.strip_suffix("%%"))
-        .filter(|_| inner.len() >= 4)
+        .filter(|b| inner.len() >= 4 && !b.contains("%%"))
     {
         return Change {
             range: sel.clone(),
@@ -348,13 +348,21 @@ pub fn newline(text: &str, selection: Range<usize>) -> Change {
         let mut pos = end;
         new.push_str(&text[at..end]);
         while pos < text.len() {
-            let from = pos + 1;
-            let to = line_end(text, from);
-            let below = &text[from..to];
-            let below_rest = &below[quote.min(below.len())..];
-            if below.trim().is_empty() || below[..quote.min(below.len())] != line[..quote] {
+            let from = if text.as_bytes().get(pos) == Some(&b'\r') {
+                pos + 2
+            } else {
+                pos + 1
+            };
+            if from > text.len() {
                 break;
             }
+            let sep = &text[pos..from];
+            let to = line_end(text, from);
+            let below = &text[from..to];
+            if below.trim().is_empty() || below.get(..quote) != Some(&line[..quote]) {
+                break;
+            }
+            let below_rest = &below[quote..];
             let own = below_rest.len() - below_rest.trim_start_matches([' ', '\t']).len();
             let deeper = own > indent.len();
             match list_item(below_rest) {
@@ -366,7 +374,7 @@ pub fn newline(text: &str, selection: Range<usize>) -> Change {
                         break;
                     }
                     let digits = below_rest[own..].find(delim as char).unwrap_or(own);
-                    new.push('\n');
+                    new.push_str(sep);
                     new.push_str(&below[..quote]);
                     new.push_str(&indent);
                     new.push_str(&format!("{n}"));
@@ -374,7 +382,7 @@ pub fn newline(text: &str, selection: Range<usize>) -> Change {
                     n += 1;
                 }
                 _ if deeper => {
-                    new.push('\n');
+                    new.push_str(sep);
                     new.push_str(below);
                 }
                 _ => break,
@@ -574,5 +582,17 @@ mod tests {
         assert_eq!(enter("- a", 1).0, "-\n a", "inside the marker");
         let c = newline("- abc", 2..4);
         assert_eq!(c.text, "\n");
+    }
+
+    #[test]
+    fn quoted_list_utf8_and_crlf_renumbering_and_separate_comments() {
+        // Multibyte char at quote boundary must not panic.
+        let t = "> > 1. a\naéé";
+        let _ = enter(t, 8);
+        // CRLF numbered list renumbering.
+        assert_eq!(enter("1. a\r\n2. b\r\n", 4).0, "1. a\n2. \r\n3. b\r\n");
+        // Two separate comments must not merge.
+        let c = toggle_comment("%%a%% %%b%%", 0..11);
+        assert_eq!(c.text, "%%%%a%% %%b%%%%");
     }
 }

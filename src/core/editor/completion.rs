@@ -15,6 +15,8 @@ pub struct LinkQuery {
     pub range: Range<usize>,
     pub query: String,
     pub closed: bool,
+    /// Bytes from `range.end` through the closing `]]` (including any `|alias` or `#heading`).
+    pub tail_len: usize,
 }
 
 /// The name of the Wikilink the cursor is in, if it is typing one: after a
@@ -37,11 +39,17 @@ pub fn link_query(text: &str, cursor: usize) -> Option<LinkQuery> {
     let after = &line.text[at..];
     let name_end = after.find(['|', '#', ']', '[']).unwrap_or(after.len());
     let closed = after[name_end..].starts_with(['|', '#']) || after[name_end..].starts_with("]]");
+    let tail_len = if closed {
+        after[name_end..].find("]]").map(|i| i + 2).unwrap_or(2)
+    } else {
+        0
+    };
     let end = if closed { at + name_end } else { at };
     Some(LinkQuery {
         range: line.start + open + 2..line.start + end,
         query: typed.to_string(),
         closed,
+        tail_len,
     })
 }
 
@@ -83,7 +91,7 @@ pub fn choose(q: &LinkQuery, link: &str) -> Change {
     } else {
         format!("{link}]]")
     };
-    let end = q.range.start + text.len() + if q.closed { 2 } else { 0 };
+    let end = q.range.start + text.len() + if q.closed { q.tail_len } else { 0 };
     Change {
         range: q.range.clone(),
         text,
@@ -124,6 +132,15 @@ mod tests {
         let mut out = t.to_string();
         out.replace_range(c.range.clone(), &c.text);
         assert_eq!(out, "[[Nuova|Alias]]");
+        assert_eq!(c.selection, out.len()..out.len());
+
+        let t = "[[Vecchia|é]]";
+        let q = link_query(t, 4).unwrap();
+        let c = choose(&q, "Nuova");
+        let mut out = t.to_string();
+        out.replace_range(c.range.clone(), &c.text);
+        assert_eq!(out, "[[Nuova|é]]");
+        assert_eq!(c.selection, out.len()..out.len());
     }
 
     #[test]

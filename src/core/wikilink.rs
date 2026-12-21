@@ -122,6 +122,7 @@ impl VaultIndex {
 
         let mut folder = folder_of(source_path.unwrap_or("")).to_lowercase();
         if link.starts_with("./") || link.starts_with("../") {
+            let mut escaped_root = false;
             if let Some(rest) = link.strip_prefix("./../") {
                 link = format!("../{rest}");
             }
@@ -133,16 +134,24 @@ impl VaultIndex {
                 };
             } else {
                 while let Some(rest) = link.strip_prefix("../") {
+                    if folder.is_empty() {
+                        escaped_root = true;
+                        break;
+                    }
                     link = rest.to_string();
                     folder = folder_of(&folder).to_string();
                 }
-                if !folder.is_empty() {
+                if !escaped_root && !folder.is_empty() {
                     link = format!("{folder}/{link}");
                 }
             }
-            if let Some(exact) = candidates.iter().find(|c| c.lower_path == link) {
-                return Some(exact.item.clone());
+            if escaped_root {
+                return None;
             }
+            return candidates
+                .iter()
+                .find(|c| c.lower_path == link)
+                .map(|c| c.item.clone());
         }
 
         if let Some(stripped) = link.strip_prefix('/') {
@@ -157,17 +166,17 @@ impl VaultIndex {
 
         let matching: Vec<&Candidate> = candidates
             .iter()
-            .filter(|c| c.lower_path.ends_with(&link))
+            .filter(|c| ends_with_path_segment(&c.lower_path, &link))
             .collect();
         let mut near: Vec<&Candidate> = matching
             .iter()
             .copied()
-            .filter(|c| c.lower_path.starts_with(&folder))
+            .filter(|c| in_folder(&c.lower_path, &folder))
             .collect();
         let mut far: Vec<&Candidate> = matching
             .iter()
             .copied()
-            .filter(|c| !c.lower_path.starts_with(&folder))
+            .filter(|c| !in_folder(&c.lower_path, &folder))
             .collect();
 
         near.sort_by_key(|c| c.lower_path.len());
@@ -209,15 +218,11 @@ impl VaultIndex {
         for count in 1..=parts.len() {
             let suffix = parts[parts.len() - count..].join("/");
             let lowered = suffix.to_lowercase();
-            let link = suffix
-                .strip_suffix(".md")
-                .or_else(|| suffix.strip_suffix(".MD"))
-                .unwrap_or(&suffix)
-                .to_string();
+            let link = strip_md_ext(&suffix).to_string();
             let unique = count == parts.len()
                 || candidates
                     .iter()
-                    .filter(|c| c.lower_path.ends_with(&lowered))
+                    .filter(|c| ends_with_path_segment(&c.lower_path, &lowered))
                     .count()
                     == 1;
             if unique {
@@ -295,8 +300,27 @@ pub fn folder_of(path: &str) -> &str {
 }
 
 pub fn note_name(path: &str) -> String {
-    let last = after_last_slash(path);
-    last.strip_suffix(".md").unwrap_or(last).to_string()
+    strip_md_ext(after_last_slash(path)).to_string()
+}
+
+fn strip_md_ext(s: &str) -> &str {
+    if s.len() >= 3 && s[s.len() - 3..].eq_ignore_ascii_case(".md") {
+        &s[..s.len() - 3]
+    } else {
+        s
+    }
+}
+
+fn ends_with_path_segment(path: &str, suffix: &str) -> bool {
+    path == suffix
+        || (path.len() > suffix.len()
+            && path.ends_with(suffix)
+            && path.as_bytes()[path.len() - suffix.len() - 1] == b'/')
+}
+
+fn in_folder(path: &str, folder: &str) -> bool {
+    folder.is_empty()
+        || (path.starts_with(folder) && path.as_bytes().get(folder.len()) == Some(&b'/'))
 }
 
 #[cfg(test)]
