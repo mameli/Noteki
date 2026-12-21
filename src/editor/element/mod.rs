@@ -350,7 +350,7 @@ impl Layout {
                     .find(|c| rel.x >= c.x - CELL_PAD)
                     .or(cells.first()),
             };
-            let y = (rel.y - self.top_of(i)).clamp(px(0.), line.text_height - px(0.5));
+            let y = (rel.y - self.top_of(i)).clamp(px(0.), (line.text_height - px(0.5)).max(px(0.)));
             let local = cell.map_or(0, |c| {
                 let at = point((rel.x - c.x).max(px(0.)), y);
                 let shown = match c.shaped.closest_index_for_position(at, line.line_height) {
@@ -360,7 +360,7 @@ impl Layout {
             });
             return (line.range.start + local).min(line.range.end);
         }
-        let y = (rel.y - self.top_of(i)).clamp(px(0.), line.height() - px(0.5));
+        let y = (rel.y - self.top_of(i)).clamp(px(0.), (line.height() - px(0.5)).max(px(0.)));
         let shown = match line.shaped.closest_index_for_position(
             point((rel.x - line.indent).max(px(0.)), y),
             line.line_height,
@@ -462,13 +462,24 @@ pub(super) struct ShapeInput {
 
 /// What a whole frame's lines were shaped for: when nothing of it changed
 /// (the cursor blinked, the view scrolled), the lines are reused as they are.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct FrameKey {
     revision: u64,
-    styles: *const Vec<Rc<LineStyle>>,
+    /// Kept alive so the allocator cannot reuse the pointer address (ABA).
+    styles: LineStyles,
     marked: Option<Range<usize>>,
     width: Pixels,
     look: Look,
+}
+
+impl PartialEq for FrameKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.revision == other.revision
+            && Rc::ptr_eq(&self.styles, &other.styles)
+            && self.marked == other.marked
+            && self.width == other.width
+            && self.look == other.look
+    }
 }
 
 /// What every line is drawn with: when it changes, every line is shaped again.

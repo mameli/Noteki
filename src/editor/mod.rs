@@ -463,6 +463,7 @@ impl NoteEditor {
     pub fn set_text(&mut self, text: &str, cursor: usize, cx: &mut Context<Self>) {
         // One undoable step: a reload, a Merge of another app's change.
         self.buf.replace_all(text, cursor);
+        self.clear_transient_state();
         self.goal_x = None;
         self.layout = None;
         self.revision += 1;
@@ -482,6 +483,7 @@ impl NoteEditor {
             .map(|c| c.top())
             .filter(|&y| y >= view.top() && y < view.bottom());
         self.buf.follow(text);
+        self.clear_transient_state();
         self.goal_x = None;
         self.layout = None;
         self.revision += 1;
@@ -506,10 +508,20 @@ impl NoteEditor {
             cursor
         };
         self.buf.set_text(text, cursor, history);
+        self.clear_transient_state();
+        self.diagrams.clear();
+        self.diagram_images.clear();
         self.goal_x = None;
         self.layout = None;
         self.revision += 1;
         cx.notify();
+    }
+
+    fn clear_transient_state(&mut self) {
+        self.drag = None;
+        self._edge_scroll = None;
+        self.completion_dismissed = None;
+        self.context_at = None;
     }
 
     /// The Note's path, the Vault's index and folder: for Live preview to tell

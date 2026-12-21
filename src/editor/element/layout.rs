@@ -17,7 +17,7 @@ pub(super) fn shape(
     };
     let key = FrameKey {
         revision: input.revision,
-        styles: Rc::as_ptr(&input.styles),
+        styles: input.styles.clone(),
         marked: input.marked.clone(),
         width,
         look: look.clone(),

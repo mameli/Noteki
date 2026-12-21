@@ -177,7 +177,8 @@ pub(super) fn property_chips(
             Default::default(),
         );
         let shaped = ts.shape_line(item.clone().into(), size_, &[run], None);
-        let w = (shaped.width + pad * 2.).min(right - left);
+        let max_w = (right - left).max(px(0.));
+        let w = (shaped.width + pad * 2.).min(max_w);
         if x > left && x + w > right {
             x = left;
             y += row_h;

@@ -283,6 +283,10 @@ impl NoteEditor {
                         ed.diagram_images.insert(id, Arc::new(image));
                         Rc::new(Diagram { id, width, height })
                     });
+                    if ed.diagrams.len() > 64 {
+                        ed.diagrams.clear();
+                        ed.diagram_images.clear();
+                    }
                     ed.diagrams.insert(id, d);
                     // The styles again, with the diagram.
                     ed.base_styles.0 = None;

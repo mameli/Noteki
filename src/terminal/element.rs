@@ -152,7 +152,11 @@ impl Element for TerminalElement {
         });
         let view_for_up = self.view.clone();
         window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
-            if phase == DispatchPhase::Bubble && view_for_up.read(cx).selecting {
+            let active = {
+                let v = view_for_up.read(cx);
+                v.selecting || v.sgr_mouse_down.is_some()
+            };
+            if phase == DispatchPhase::Bubble && active {
                 view_for_up.update(cx, |v, cx| v.end_drag_selection(event.position, cx));
             }
         });
@@ -258,10 +262,16 @@ impl Element for TerminalElement {
                     });
                 };
 
-                for cell in &row[..last_non_empty] {
+                let y = origin.y + lh * r as f32;
+                let mut seg_start = 0usize;
+                let mut c = 0usize;
+                while c < last_non_empty {
+                    let cell = &row[c];
                     if cell.wide_spacer {
+                        c += 1;
                         continue;
                     }
+                    let is_wide = row.get(c + 1).is_some_and(|n| n.wide_spacer);
                     let ch = if cell.ch == '\0' { ' ' } else { cell.ch };
                     let st = RunStyle {
                         fg: cell.fg,
@@ -270,6 +280,36 @@ impl Element for TerminalElement {
                         underline: cell.underline,
                         strikeout: cell.strikeout,
                     };
+                    if is_wide {
+                        if let Some(prev) = current_style.take() {
+                            flush_run(&mut runs, prev, current_len, &prepaint.font_family);
+                            current_len = 0;
+                        }
+                        if !text_buf.is_empty() && !runs.is_empty() {
+                            let shaped = window.text_system().shape_line(
+                                SharedString::from(std::mem::take(&mut text_buf)),
+                                prepaint.font_size,
+                                &runs,
+                                Some(cw),
+                            );
+                            runs.clear();
+                            let x = origin.x + cw * seg_start as f32;
+                            let _ = shaped.paint(point(x, y), lh, TextAlign::Left, None, window, cx);
+                        }
+                        let mut wide_runs = Vec::with_capacity(1);
+                        flush_run(&mut wide_runs, st, ch.len_utf8(), &prepaint.font_family);
+                        let shaped = window.text_system().shape_line(
+                            SharedString::from(ch.to_string()),
+                            prepaint.font_size,
+                            &wide_runs,
+                            None,
+                        );
+                        let x = origin.x + cw * c as f32;
+                        let _ = shaped.paint(point(x, y), lh, TextAlign::Left, None, window, cx);
+                        c += 2;
+                        seg_start = c;
+                        continue;
+                    }
                     if current_style != Some(st) {
                         if let Some(prev) = current_style {
                             flush_run(&mut runs, prev, current_len, &prepaint.font_family);
@@ -279,6 +319,7 @@ impl Element for TerminalElement {
                     }
                     text_buf.push(ch);
                     current_len += ch.len_utf8();
+                    c += 1;
                 }
                 if let Some(prev) = current_style {
                     flush_run(&mut runs, prev, current_len, &prepaint.font_family);
@@ -291,8 +332,8 @@ impl Element for TerminalElement {
                         &runs,
                         Some(cw),
                     );
-                    let y = origin.y + lh * r as f32;
-                    let _ = shaped.paint(point(origin.x, y), lh, TextAlign::Left, None, window, cx);
+                    let x = origin.x + cw * seg_start as f32;
+                    let _ = shaped.paint(point(x, y), lh, TextAlign::Left, None, window, cx);
                 }
             }
 
@@ -301,6 +342,34 @@ impl Element for TerminalElement {
                 let x = origin.x + cw * cur.col as f32;
                 let y = origin.y + lh * cur.row as f32;
                 let cur_color = rgb_to_hsla(palette.cursor);
+                if let Some(preedit) = self.view.read(cx).marked.clone() {
+                    if !preedit.is_empty() {
+                        let fg = rgb_to_hsla(palette.foreground);
+                        let bg = rgb_to_hsla(palette.background);
+                        let run = TextRun {
+                            len: preedit.len(),
+                            font: Font {
+                                family: prepaint.font_family.clone(),
+                                ..Default::default()
+                            },
+                            color: fg,
+                            background_color: Some(bg),
+                            underline: Some(UnderlineStyle {
+                                thickness: px(1.),
+                                color: Some(fg),
+                                wavy: false,
+                            }),
+                            strikethrough: None,
+                        };
+                        let shaped = window.text_system().shape_line(
+                            SharedString::from(preedit),
+                            prepaint.font_size,
+                            &[run],
+                            None,
+                        );
+                        let _ = shaped.paint(point(x, y), lh, TextAlign::Left, None, window, cx);
+                    }
+                }
                 match cur.kind {
                     CursorKind::Block => {
                         let mut semi = cur_color;

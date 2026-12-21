@@ -70,13 +70,15 @@ impl GridMetrics {
 
 struct PtyHandle {
     master: Box<dyn MasterPty + Send>,
-    writer: Arc<Mutex<Box<dyn Write + Send>>>,
+    writer_tx: std::sync::mpsc::Sender<Vec<u8>>,
     child: Box<dyn Child + Send + Sync>,
 }
 
 impl Drop for PtyHandle {
     fn drop(&mut self) {
         let _ = self.child.kill();
+        // Reap the child process so closed/restarted terminals leave no zombies.
+        let _ = self.child.wait();
     }
 }
 
@@ -93,6 +95,8 @@ pub struct TerminalView {
     pub(super) focus_handle: FocusHandle,
     pub(super) metrics: GridMetrics,
     pub(super) selecting: bool,
+    pub(super) sgr_mouse_down: Option<u8>,
+    pub(super) marked: Option<String>,
     scroll_accum_px: f32,
     _reader_task: Option<Task<()>>,
 }
@@ -119,6 +123,8 @@ impl TerminalView {
             focus_handle: cx.focus_handle(),
             metrics: GridMetrics::default(),
             selecting: false,
+            sgr_mouse_down: None,
+            marked: None,
             scroll_accum_px: 0.0,
             _reader_task: None,
         };
@@ -189,10 +195,7 @@ impl TerminalView {
             engine.scroll_to_bottom();
         }
         if let Some(pty) = &self.pty {
-            if let Ok(mut w) = pty.writer.lock() {
-                let _ = w.write_all(bytes);
-                let _ = w.flush();
-            }
+            let _ = pty.writer_tx.send(bytes.to_vec());
         }
     }
 
@@ -281,7 +284,7 @@ impl TerminalView {
             cmd.env("LANG", "en_US.UTF-8");
         }
 
-        let child = match pair.slave.spawn_command(cmd) {
+        let mut child = match pair.slave.spawn_command(cmd) {
             Ok(c) => c,
             Err(e) => {
                 self.error = Some(format!("Could not start {shell}: {e}"));
@@ -292,21 +295,37 @@ impl TerminalView {
         let reader = match pair.master.try_clone_reader() {
             Ok(r) => r,
             Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
                 self.error = Some(format!("Could not read terminal: {e}"));
                 return;
             }
         };
-        let writer = match pair.master.take_writer() {
-            Ok(w) => Arc::new(Mutex::new(w)),
+        let mut writer = match pair.master.take_writer() {
+            Ok(w) => w,
             Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
                 self.error = Some(format!("Could not write to terminal: {e}"));
                 return;
             }
         };
 
+        let (writer_tx, writer_rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::Builder::new()
+            .name("noteki-pty-writer".into())
+            .spawn(move || {
+                while let Ok(bytes) = writer_rx.recv() {
+                    if writer.write_all(&bytes).is_err() || writer.flush().is_err() {
+                        break;
+                    }
+                }
+            })
+            .ok();
+
         self.pty = Some(PtyHandle {
             master: pair.master,
-            writer: writer.clone(),
+            writer_tx: writer_tx.clone(),
             child,
         });
 
@@ -327,13 +346,8 @@ impl TerminalView {
                                 Ok(mut eng) => eng.feed(&buf[..n]),
                                 Err(_) => break,
                             };
-                            if !replies.is_empty() {
-                                if let Ok(mut w) = writer.lock() {
-                                    for r in replies {
-                                        let _ = w.write_all(r.as_bytes());
-                                    }
-                                    let _ = w.flush();
-                                }
+                            for r in replies {
+                                let _ = writer_tx.send(r.into_bytes());
                             }
                             let _ = tx.try_send(());
                         }
@@ -403,16 +417,18 @@ impl TerminalView {
             .map(|e| e.mode())
             .unwrap_or(TermMode::NONE);
 
-        if mode.intersects(TermMode::MOUSE_MODE) && !event.modifiers.shift {
-            if mode.contains(TermMode::SGR_MOUSE) {
-                let btn = match event.button {
-                    MouseButton::Left => 0,
-                    MouseButton::Middle => 1,
-                    MouseButton::Right => 2,
-                    _ => return,
-                };
-                self.write_bytes(&encode_sgr_mouse(btn, col, row, true));
-            }
+        if mode.intersects(TermMode::MOUSE_MODE)
+            && mode.contains(TermMode::SGR_MOUSE)
+            && !event.modifiers.shift
+        {
+            let btn = match event.button {
+                MouseButton::Left => 0,
+                MouseButton::Middle => 1,
+                MouseButton::Right => 2,
+                _ => return,
+            };
+            self.sgr_mouse_down = Some(btn);
+            self.write_bytes(&encode_sgr_mouse(btn, col, row, true));
             return;
         }
 
@@ -452,14 +468,16 @@ impl TerminalView {
             cx.notify();
             return;
         }
-        let mode = self
-            .engine
-            .lock()
-            .map(|e| e.mode())
-            .unwrap_or(TermMode::NONE);
-        if mode.contains(TermMode::SGR_MOUSE) && mode.intersects(TermMode::MOUSE_MODE) {
-            let (col, row) = self.metrics.point_to_cell(pos);
-            self.write_bytes(&encode_sgr_mouse(0, col, row, false));
+        if let Some(btn) = self.sgr_mouse_down.take() {
+            let mode = self
+                .engine
+                .lock()
+                .map(|e| e.mode())
+                .unwrap_or(TermMode::NONE);
+            if mode.contains(TermMode::SGR_MOUSE) && mode.intersects(TermMode::MOUSE_MODE) {
+                let (col, row) = self.metrics.point_to_cell(pos);
+                self.write_bytes(&encode_sgr_mouse(btn, col, row, false));
+            }
         }
     }
 
@@ -547,10 +565,14 @@ impl EntityInputHandler for TerminalView {
     }
 
     fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        None
+        self.marked.as_ref().map(|m| 0..m.encode_utf16().count())
     }
 
-    fn unmark_text(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.marked.take().is_some() {
+            cx.notify();
+        }
+    }
 
     fn replace_text_in_range(
         &mut self,
@@ -559,7 +581,9 @@ impl EntityInputHandler for TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.marked = None;
         if text.is_empty() {
+            cx.notify();
             return;
         }
         if let Ok(mut eng) = self.engine.lock() {
@@ -572,11 +596,13 @@ impl EntityInputHandler for TerminalView {
     fn replace_and_mark_text_in_range(
         &mut self,
         _: Option<Range<usize>>,
-        _: &str,
+        new_text: &str,
         _: Option<Range<usize>>,
         _: &mut Window,
-        _: &mut Context<Self>,
+        cx: &mut Context<Self>,
     ) {
+        self.marked = (!new_text.is_empty()).then(|| new_text.to_string());
+        cx.notify();
     }
 
     fn bounds_for_range(
@@ -588,7 +614,18 @@ impl EntityInputHandler for TerminalView {
     ) -> Option<Bounds<Pixels>> {
         let cw = self.metrics.cell_width.get().max(px(8.));
         let lh = self.metrics.line_height.get().max(px(14.));
-        Some(Bounds::new(bounds.origin, size(cw, lh)))
+        let (col, row) = self
+            .engine
+            .lock()
+            .ok()
+            .and_then(|e| e.snapshot(&self.palette, true).cursor)
+            .map(|c| (c.col, c.row))
+            .unwrap_or((0, 0));
+        let origin = gpui_kit::point(
+            bounds.origin.x + cw * col as f32,
+            bounds.origin.y + lh * row as f32,
+        );
+        Some(Bounds::new(origin, size(cw, lh)))
     }
 
     fn character_index_for_point(
@@ -629,6 +666,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::on_clear))
             .on_key_down(cx.listener(Self::on_key_down))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
+            .on_mouse_down(MouseButton::Middle, cx.listener(Self::on_mouse_down))
             .on_mouse_down(MouseButton::Right, cx.listener(Self::on_mouse_down))
             .on_scroll(cx.listener(Self::on_scroll_wheel))
             .p_2()
