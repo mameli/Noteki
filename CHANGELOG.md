@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.9 — 21 December 2026
+
+Dependency updates, including `gpui-kit 1.1.0`.
+
+- Updated `gpui-kit` from `0.10.0` to `1.1.0` (`gpui 0.3.0`, `gpui-fast 0.1.24`, `gpui-component 1.1.0`, `gpui-base 1.1.0`), adapting window opening to the new async `open_window` API and removing redundant `IntoElement` implementations.
+- Updated `notify` to `9.0.1` and `imagesize` to `0.15.0` (removing duplicate versions from `Cargo.lock`), updated `htmd` to `0.8.1`, and bumped patch/minor versions of `serde`, `serde_json`, `unicode-segmentation`, `chrono`, and `memchr`.
+- Kept `similar` at `2.7.0` and `two-face` at `0.4.5` to stay deduplicated with `gpui-component 1.1.0`.
+
 ## 0.4.8 — 21 December 2026
 
 Bug fixes across window activation, saving, the editor, the embedded terminal, and Markdown/Vault handling (#1–#14).
