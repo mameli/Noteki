@@ -71,12 +71,26 @@ impl NotekiApp {
         // in every window of the Vault.
         self.save_under(path, cx)?;
         self.others_save_under(path, cx)?;
+        self.remember_cursor(cx);
         let vault = self.vault.as_ref().ok_or("No vault open")?;
         let is_folder = vault.is_folder(path);
         let new_name = if is_folder {
             new_name.trim()
         } else {
-            new_name.trim().trim_end_matches(".md")
+            let trimmed = new_name.trim();
+            match Path::new(path).extension().and_then(|e| e.to_str()) {
+                Some(ext) => {
+                    let suffix = format!(".{ext}");
+                    if trimmed.len() >= suffix.len()
+                        && trimmed[trimmed.len() - suffix.len()..].eq_ignore_ascii_case(&suffix)
+                    {
+                        &trimmed[..trimmed.len() - suffix.len()]
+                    } else {
+                        trimmed
+                    }
+                }
+                None => trimmed,
+            }
         };
         let new_path = rename_item(&vault.root, path, new_name, is_folder)?;
         self.follow_rename(path, &new_path);
@@ -95,6 +109,7 @@ impl NotekiApp {
     ) -> Result<(), String> {
         self.save_under(path, cx)?;
         self.others_save_under(path, cx)?;
+        self.remember_cursor(cx);
         let vault = self.vault.as_ref().ok_or("No vault open")?;
         move_to_trash(&vault.root, path, self.config.trash_dir.as_deref())?;
         self.close_trashed(path);
@@ -114,6 +129,9 @@ impl NotekiApp {
             .collect();
         for p in &under {
             self.save_note(p, cx)?;
+            if self.docs.get(p).is_some_and(|d| d.has_conflict()) {
+                return Err(format!("{p} has an unresolved conflict; resolve it first"));
+            }
         }
         Ok(())
     }
@@ -148,6 +166,7 @@ impl NotekiApp {
     }
 
     fn moved_elsewhere(&mut self, moved: &Moved, window: &mut Window, cx: &mut Context<Self>) {
+        self.remember_cursor(cx);
         match moved {
             Moved::Renamed(old, new) => {
                 self.follow_rename(old, new);

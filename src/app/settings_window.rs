@@ -41,7 +41,7 @@ const MODES: [AppearanceMode; 3] = [
 ];
 
 pub struct SettingsWindow {
-    app: Entity<NotekiApp>,
+    app: gpui_kit::WeakEntity<NotekiApp>,
     /// The Vault's window, where a change is applied.
     main: AnyWindowHandle,
     /// `(family, label)` of every installed font, the system's first.
@@ -60,7 +60,7 @@ pub struct SettingsWindow {
 
 impl SettingsWindow {
     pub fn open(
-        app: Entity<NotekiApp>,
+        app: gpui_kit::WeakEntity<NotekiApp>,
         main: AnyWindowHandle,
         cx: &mut App,
     ) -> Option<AnyWindowHandle> {
@@ -88,13 +88,15 @@ impl SettingsWindow {
     }
 
     fn new(
-        app: Entity<NotekiApp>,
+        app: gpui_kit::WeakEntity<NotekiApp>,
         main: AnyWindowHandle,
         fonts: Vec<(SharedString, SharedString)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let s = app.read(cx).settings().clone();
+        let s = app
+            .read_with(cx, |a, _| a.settings().clone())
+            .unwrap_or_default();
         let text_size = cx.new(|_| {
             SliderState::new()
                 .min(settings::MIN_FONT_SIZE)
@@ -119,9 +121,7 @@ impl SettingsWindow {
                 .placeholder("YYYY-MM-DD")
                 .default_value(s.daily_note_format.clone())
         });
-        let subscriptions = vec![
-            // The Vault's window changed them (⌘+, another Settings…): shown here.
-            cx.observe(&app, |_, _, cx| cx.notify()),
+        let mut subscriptions = vec![
             cx.subscribe(&text_size, |me, _, ev: &SliderEvent, cx| {
                 if let SliderEvent::Change(v) = ev {
                     let size = v.start().round();
@@ -147,6 +147,9 @@ impl SettingsWindow {
                 }
             }),
         ];
+        if let Some(strong) = app.upgrade() {
+            subscriptions.push(cx.observe(&strong, |_, _, cx| cx.notify()));
+        }
         Self {
             app,
             main,
@@ -173,7 +176,7 @@ impl SettingsWindow {
 
 /// Applies `change` in the Vault's window, after the event that asked it.
 fn apply(
-    app: &Entity<NotekiApp>,
+    app: &gpui_kit::WeakEntity<NotekiApp>,
     main: AnyWindowHandle,
     cx: &mut App,
     change: impl FnOnce(&mut Settings) + 'static,
@@ -181,7 +184,7 @@ fn apply(
     let app = app.clone();
     cx.defer(move |cx| {
         let _ = main.update(cx, |_, window, cx| {
-            app.update(cx, |a, cx| a.update_settings(change, window, cx))
+            let _ = app.update(cx, |a, cx| a.update_settings(change, window, cx));
         });
     });
 }
@@ -400,8 +403,20 @@ impl SettingsWindow {
     }
 
     fn excluded(&self, cx: &mut Context<Self>) -> AnyElement {
-        let a = self.app.read(cx);
-        let root = a.vault().map(|v| v.root.clone());
+        let Some((root, folders)) = self
+            .app
+            .read_with(cx, |a, _| {
+                let root = a.vault().map(|v| v.root.clone());
+                let folders = root
+                    .as_ref()
+                    .map(|r| a.settings().excluded_in(r).to_vec())
+                    .unwrap_or_default();
+                (root, folders)
+            })
+            .ok()
+        else {
+            return div().into_any_element();
+        };
         let muted = cx.theme().muted_foreground;
         let Some(root) = root else {
             return section(
@@ -416,7 +431,6 @@ impl SettingsWindow {
                 None,
             );
         };
-        let folders = a.settings().excluded_in(&root).to_vec();
         let mut rows: Vec<AnyElement> = folders
             .into_iter()
             .enumerate()
@@ -647,10 +661,13 @@ fn add_excluded(this: Entity<SettingsWindow>, cx: &mut App) {
             return;
         };
         let _ = this.update(cx, |me, cx| {
-            let Some(root) = me.app.read(cx).vault().map(|v| v.root.clone()) else {
+            let Ok(Some((root, current))) = me.app.read_with(cx, |a, _| {
+                let root = a.vault().map(|v| v.root.clone())?;
+                let current = a.settings().excluded_in(&root).to_vec();
+                Some((root, current))
+            }) else {
                 return;
             };
-            let current = me.app.read(cx).settings().excluded_in(&root).to_vec();
             match folder_to_exclude(&root, &chosen, &current) {
                 Ok(rel) => {
                     me.error = None;
@@ -671,7 +688,14 @@ fn add_excluded(this: Entity<SettingsWindow>, cx: &mut App) {
 
 impl Render for SettingsWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let s = self.app.read(cx).settings().clone();
+        let Ok(s) = self.app.read_with(cx, |a, _| a.settings().clone()) else {
+            // Parent Vault window closed: close this orphaned Settings window.
+            let handle = window.window_handle();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, w, _| w.remove_window());
+            });
+            return div().into_any_element();
+        };
         let muted = cx.theme().muted_foreground;
         let header = v_flex()
             .items_center()
@@ -720,5 +744,6 @@ impl Render for SettingsWindow {
                     .overflow_y_scroll()
                     .child(page),
             )
+            .into_any_element()
     }
 }

@@ -227,7 +227,11 @@ impl NotekiApp {
                         .label("Open in Preview")
                         .primary()
                         .on_click(move |_, _, cx| {
-                            cx.open_url(&format!("file://{}", abs.display()))
+                            let url = format!(
+                                "file://{}",
+                                crate::core::markdown::percent_encode(&abs.to_string_lossy())
+                            );
+                            cx.open_url(&url)
                         }),
                 )
                 .into_any_element(),

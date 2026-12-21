@@ -199,6 +199,9 @@ impl NotekiApp {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 });
             }
+            // The surviving window becomes the primary window of the new Vault
+            // so its session is stored under the root key and not wiped on close.
+            self.config.slot = 0;
         }
 
         self.tabs = Tabs::default();

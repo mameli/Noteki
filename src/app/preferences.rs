@@ -200,16 +200,35 @@ impl NotekiApp {
 
     /// ⌘,: the Settings window, brought forward when already open.
     pub fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(handle) = self.settings_window {
-            if handle.update(cx, |_, w, _| w.activate_window()).is_ok() {
+        #[derive(Default)]
+        struct SharedSettings {
+            handle: Option<gpui_kit::AnyWindowHandle>,
+            opening: bool,
+        }
+        impl gpui_kit::Global for SharedSettings {}
+
+        let (existing, opening) = {
+            let shared = cx.default_global::<SharedSettings>();
+            (shared.handle, shared.opening)
+        };
+        if let Some(handle) = existing {
+            if handle.update(cx, |_, w, _| reveal_window(w)).is_ok() {
+                self.settings_window = Some(handle);
                 return;
             }
         }
+        if opening {
+            return;
+        }
+        cx.default_global::<SharedSettings>().opening = true;
         // Opened once this update is over: the new window reads the settings.
-        let (app, main) = (cx.entity(), window.window_handle());
+        let (app, main) = (cx.entity().downgrade(), window.window_handle());
         cx.defer(move |cx| {
             let handle = settings_window::SettingsWindow::open(app.clone(), main, cx);
-            app.update(cx, |a, _| a.settings_window = handle);
+            let shared = cx.default_global::<SharedSettings>();
+            shared.handle = handle;
+            shared.opening = false;
+            let _ = app.update(cx, |a, _| a.settings_window = handle);
         });
     }
 

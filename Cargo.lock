@@ -4611,6 +4611,7 @@ dependencies = [
  "ratex-layout",
  "ratex-parser",
  "ratex-types",
+ "raw-window-handle",
  "regex",
  "serde",
  "serde_json",

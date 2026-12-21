@@ -41,8 +41,12 @@ impl NotekiApp {
                 if let Some(rx) = &app.fs_events {
                     let mut got = false;
                     while let Ok(p) = rx.try_recv() {
-                        app.pending_fs.insert(p);
-                        got = true;
+                        // Ignore hidden/temp writes (e.g. .git, .obsidian, .noteki-*.tmp)
+                        // so they cannot keep resetting last_fs_event indefinitely.
+                        if app.vault.as_ref().is_some_and(|v| v.relative(&p).is_some()) {
+                            app.pending_fs.insert(p);
+                            got = true;
+                        }
                     }
                     if got {
                         app.last_fs_event = Some(Instant::now());
@@ -83,7 +87,12 @@ impl NotekiApp {
         let affected: Vec<String> = self
             .docs
             .keys()
-            .filter(|p| changed.contains(*p))
+            .filter(|p| {
+                changed.contains(*p)
+                    || changed
+                        .iter()
+                        .any(|c| !c.is_empty() && p.starts_with(&format!("{c}/")))
+            })
             .cloned()
             .collect();
         for path in affected {
@@ -134,13 +143,22 @@ impl NotekiApp {
                     renames.push((old.clone(), new.clone()));
                 }
             }
+            let mut followed_any = false;
             for (old, new) in renames {
                 deleted.retain(|d| d != &old);
                 self.follow_rename(&old, &new);
+                followed_any = true;
                 let disk = std::fs::read_to_string(root.join(&new)).ok();
                 if let Some(doc) = self.docs.get_mut(&new) {
-                    doc.on_disk_changed(disk.as_deref());
+                    if doc.on_disk_changed(disk.as_deref()) == ExternalOutcome::Merged {
+                        to_save.push(new);
+                    }
                 }
+            }
+            if followed_any {
+                self.update_link_context(cx);
+                self.refresh_backlinks();
+                self.select_in_tree(cx);
             }
         }
         if !deleted.is_empty() {
@@ -182,8 +200,11 @@ impl NotekiApp {
     pub fn keep_mine(&mut self, path: &str, cx: &mut Context<Self>) {
         if let Some(doc) = self.docs.get_mut(path) {
             doc.keep_mine();
-            self.save_logged(path, cx);
-            self.status = None;
+            match self.save_note(path, cx) {
+                Ok(true) => self.status = None,
+                Ok(false) => {}
+                Err(e) => self.set_error(format!("Could not save {path}: {e}")),
+            }
         }
         cx.notify();
     }
@@ -205,10 +226,15 @@ impl NotekiApp {
     pub fn save_again(&mut self, path: &str, cx: &mut Context<Self>) {
         if let Some(doc) = self.docs.get_mut(path) {
             doc.save_again();
-            self.save_logged(path, cx);
-            let changed = HashSet::from([path.to_string()]);
-            self.refresh_vault(&changed, cx);
-            self.status = None;
+            match self.save_note(path, cx) {
+                Ok(true) => {
+                    let changed = HashSet::from([path.to_string()]);
+                    self.refresh_vault(&changed, cx);
+                    self.status = None;
+                }
+                Ok(false) => {}
+                Err(e) => self.set_error(format!("Could not save {path}: {e}")),
+            }
         }
         cx.notify();
     }

@@ -79,7 +79,7 @@ impl NotekiApp {
         // window's activation lands after that window opens, so activating
         // it here too would cover the Loose file.
         if !matches!(opened, Opened::Loose(_)) {
-            window.activate_window();
+            reveal_window(window);
         }
         match opened {
             Opened::File(rel) => {
@@ -98,6 +98,7 @@ impl NotekiApp {
             Opened::Loose(path) => {
                 if let Err(e) = loose::LooseFile::open(path, Some(self.palette), &self.settings, cx)
                 {
+                    reveal_window(window);
                     self.set_error(e);
                     cx.notify();
                 }

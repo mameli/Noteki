@@ -83,12 +83,17 @@ mod mac {
             fn did_run(
                 &self,
                 _op: &objc2_app_kit::NSPrintOperation,
-                _success: bool,
+                success: bool,
                 _context: *mut std::ffi::c_void,
             ) {
                 // Called on the print's own thread: back to the main one.
                 let id = self.ivars().id;
-                dispatch2::DispatchQueue::main().exec_async(move || finish(id, Ok(())));
+                let res = if success {
+                    Ok(())
+                } else {
+                    Err("the print or PDF export failed".to_string())
+                };
+                dispatch2::DispatchQueue::main().exec_async(move || finish(id, res));
             }
         }
 
@@ -246,10 +251,6 @@ mod mac {
         }
         let mtm = MainThreadMarker::new().expect("main thread");
         let front = NSApplication::sharedApplication(mtm).keyWindow();
-        let sheet_of = match (&front, to_pdf) {
-            (Some(front), false) => front.clone(),
-            _ => window,
-        };
         PRINTING.with(|p| {
             if let Some(x) = p
                 .borrow_mut()
@@ -259,6 +260,22 @@ mod mac {
                 x.op = Some(op.clone());
             }
         });
+        if !to_pdf && front.is_none() {
+            // Do not attach a visible print panel as a sheet to the hidden
+            // offscreen window; run it standalone instead.
+            let ok = op.runOperation();
+            let res = if ok {
+                Ok(())
+            } else {
+                Err("the print operation failed".to_string())
+            };
+            finish(id, res);
+            return;
+        }
+        let sheet_of = match (&front, to_pdf) {
+            (Some(front), false) => front.clone(),
+            _ => window,
+        };
         // SAFETY: the delegate answers the selector, and lives in PRINTING
         // until it is called.
         unsafe {

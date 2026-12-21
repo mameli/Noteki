@@ -86,7 +86,23 @@ impl NotekiApp {
         if !doc.should_save() {
             return Ok(false);
         }
-        let on_disk = std::fs::read_to_string(vault.root.join(path)).ok();
+        let on_disk = match std::fs::read_to_string(vault.root.join(path)) {
+            Ok(text) => Some(text),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                // Only recreate a missing file when the user chose *Save again*.
+                if !doc.force_write() {
+                    doc.on_disk_changed(None);
+                    self.set_error(format!(
+                        "Deleted by another app: {path} (text kept; Save again to restore)"
+                    ));
+                    return Ok(false);
+                }
+                None
+            }
+            Err(e) => {
+                return Err(format!("could not read existing file before saving: {e}"));
+            }
+        };
         if let Some(disk) = on_disk.filter(|d| d != doc.base()) {
             let outcome = doc.on_disk_changed(Some(&disk));
             if matches!(outcome, ExternalOutcome::Merged | ExternalOutcome::Reloaded)

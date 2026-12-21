@@ -234,6 +234,28 @@ pub fn remembered_vault(config: &AppConfig) -> Option<PathBuf> {
     vault_to_open(config, &settings::load(config.settings_path.as_deref()))
 }
 
+/// Restores a minimized window on macOS before activating it.
+pub(super) fn reveal_window(window: &mut Window) {
+    #[cfg(target_os = "macos")]
+    {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        if let Ok(handle) = HasWindowHandle::window_handle(window) {
+            if let RawWindowHandle::AppKit(h) = handle.as_raw() {
+                // SAFETY: gpui-fast-macos returns a live NSView pointer for AppKitWindowHandle.
+                unsafe {
+                    let view = &*(h.ns_view.as_ptr() as *const objc2_app_kit::NSView);
+                    if let Some(ns_win) = view.window() {
+                        if ns_win.isMiniaturized() {
+                            ns_win.deminiaturize(None);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    window.activate_window();
+}
+
 /// The Vault a new window of `config` opens, before it is opened.
 fn vault_to_open(config: &AppConfig, settings: &Settings) -> Option<PathBuf> {
     config
@@ -241,6 +263,7 @@ fn vault_to_open(config: &AppConfig, settings: &Settings) -> Option<PathBuf> {
         .clone()
         .or_else(|| settings.vault_path.as_deref().map(PathBuf::from))
         .map(|p| std::fs::canonicalize(&p).unwrap_or(p))
+        .filter(|p| p.is_dir())
 }
 
 /// Files handed over by the Finder, Takku or `open`: to the Noteki window in
@@ -269,6 +292,7 @@ pub fn hand_over(paths: &[PathBuf], config: &AppConfig, cx: &mut App) {
             }
         }
         if rest.is_empty() {
+            cx.activate(true);
             return;
         }
         paths = rest;
@@ -288,6 +312,9 @@ pub fn hand_over(paths: &[PathBuf], config: &AppConfig, cx: &mut App) {
             app.update(cx, |a, cx| a.open_external(path, window, cx));
         }
     });
+    // `window.activate_window()` only orders the window forward inside Noteki;
+    // bring the app itself in front of the caller (Takku, Finder, terminal).
+    cx.activate(true);
 }
 
 /// From a Loose file's window, the commands of the Vault's window (New Note,
@@ -306,7 +333,8 @@ pub fn register_vault_commands(config: AppConfig, cx: &mut App) {
             None => open_noteki_window(config.clone(), cx).map(|(h, _)| h),
         };
         if let Some(handle) = handle {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, _| reveal_window(window));
+            cx.activate(true);
         }
     }
     let c = config.clone();
@@ -323,14 +351,9 @@ pub fn register_vault_commands(config: AppConfig, cx: &mut App) {
 /// A click on the Dock icon: a new window when none is open (all closed,
 /// Noteki still running), as Mac apps do; with windows open, nothing.
 pub fn reopen(config: &AppConfig, cx: &mut App) {
-    let any_open = cx.try_global::<OpenWindows>().is_some_and(|w| {
-        w.0.iter()
-            .filter_map(|a| a.upgrade())
-            .any(|a| cx.windows().contains(&a.read(cx).window))
-    });
-    if !any_open {
+    if cx.windows().is_empty() {
         if let Some((handle, _)) = open_noteki_window(config.clone(), cx) {
-            let _ = handle.update(cx, |_, window, _| window.activate_window());
+            let _ = handle.update(cx, |_, window, _| reveal_window(window));
         }
     }
 }
@@ -585,9 +608,46 @@ impl NotekiApp {
         // (the autosave goes with the window), and a window other than the
         // first does not come back at the next launch.
         let this = cx.entity().downgrade();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = this.update(cx, |app, cx| {
-                app.flush_all(cx);
+        window.on_window_should_close(cx, move |window, cx| {
+            let unsafe_notes: Vec<String> = this
+                .update(cx, |app, cx| {
+                    app.flush_all(cx);
+                    app.docs
+                        .iter()
+                        .filter(|(_, d)| d.is_only_on_screen())
+                        .map(|(p, _)| p.clone())
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !unsafe_notes.is_empty() {
+                let answer = window.prompt(
+                    gpui_kit::PromptLevel::Warning,
+                    "Close with unsaved changes?",
+                    Some(&format!(
+                        "These notes only live on screen (deleted or conflicted): {}",
+                        unsafe_notes.join(", ")
+                    )),
+                    &["Close Without Saving", "Cancel"],
+                    cx,
+                );
+                let this = this.clone();
+                let handle = window.window_handle();
+                cx.spawn(async move |cx| {
+                    if answer.await == Ok(0) {
+                        let _ = handle.update(cx, |_, window, cx| {
+                            let _ = this.update(cx, |app, _| {
+                                if app.config.slot > 0 {
+                                    app.forget_session();
+                                }
+                            });
+                            window.remove_window();
+                        });
+                    }
+                })
+                .detach();
+                return false;
+            }
+            let _ = this.update(cx, |app, _| {
                 if app.config.slot > 0 {
                     app.forget_session();
                 }
@@ -650,15 +710,18 @@ impl NotekiApp {
         let (path, vault) = (self.editor_path.clone()?, self.vault.as_ref()?);
         let doc = self.docs.get(&path)?;
         let root = vault.root.clone();
+        let canon_root = std::fs::canonicalize(&root).unwrap_or_else(|_| root.clone());
         let folder = root.join(folder_of(&path));
         let title = note_name(&path).to_string();
         let html =
             crate::core::export::note_html(doc.text(), &title, Some(&path), &vault.index, |src| {
                 let mime = crate::core::export::image_mime(src)?;
-                // A path of the Vault, or one relative to the Note.
+                // A path of the Vault, or one relative to the Note; canonicalized
+                // to block `..` traversal and symlinks pointing outside the Vault.
                 let file = [root.join(src), folder.join(src)]
                     .into_iter()
-                    .find(|f| f.starts_with(&root) && f.is_file())?;
+                    .filter_map(|f| std::fs::canonicalize(f).ok())
+                    .find(|f| f.starts_with(&canon_root) && f.is_file())?;
                 Some((std::fs::read(file).ok()?, mime))
             });
         Some((html, title, root))

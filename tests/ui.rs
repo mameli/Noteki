@@ -973,8 +973,8 @@ fn rename_and_trash_follow_open_tabs(cx: &mut TestAppContext) {
     assert!(!f.vault.join("Thoughts.md").exists());
     let trashed = std::fs::read_to_string(f.dir.join("Trash/Thoughts.md")).unwrap();
     assert!(
-        trashed.starts_with("Last Edit # Ideas"),
-        "saved before the move: {trashed}"
+        trashed.starts_with("Edit Last # Ideas"),
+        "saved before the move, keeping the cursor after the rename: {trashed}"
     );
     assert!(app(cx, &f, |a, _, _| !a.tabs().contains("Thoughts.md")));
 }

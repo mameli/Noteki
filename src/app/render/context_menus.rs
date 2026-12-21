@@ -55,7 +55,12 @@ pub(in crate::app) fn file_menu(
             let name = if is_folder {
                 rename.rsplit('/').next().unwrap_or(&rename).to_string()
             } else {
-                note_name(&rename)
+                let file = rename.rsplit('/').next().unwrap_or(&rename);
+                std::path::Path::new(file)
+                    .file_stem()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or(file)
+                    .to_string()
             };
             app.open_name_prompt(PromptKind::Rename, name, Some(rename.clone()), w, cx)
         }));
