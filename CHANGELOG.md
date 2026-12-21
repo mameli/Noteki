@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.10 — 21 December 2026
+
+Lower memory churn and fragmentation across Vault refreshes and long editing sessions.
+
+- `Corpus::refresh_in_place` updates only changed, added, removed, or renamed Notes without cloning unchanged Note texts, and skips rebuilding the Tag tree when nothing in the corpus changed.
+- Calls `malloc_zone_pressure_relief` on macOS after Vault refreshes that change the corpus, returning unused dirty pages to the system.
+- `prune_docs` now prunes undo histories of closed Tabs from `NoteEditor`.
+- Removed the duplicate KaTeX font face cache in `src/editor/math.rs`, reusing `core::math::glyph_outline`.
+
 ## 0.4.9 — 21 December 2026
 
 Dependency updates, including `gpui-kit 1.1.0`.
